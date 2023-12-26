@@ -1,0 +1,65 @@
+---
+title: "Time prediction"
+author: "Giacomo Rosin"
+date: "December 24, 2023"
+output:
+  html_document:
+    theme: cosmo
+    toc: true
+    toc_depth: 2
+    code_folding: show
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, cache = TRUE)
+```
+
+## Load data
+
+```{r load_data}
+trails <- read.csv("data/dataset.csv",
+                   stringsAsFactors = TRUE,
+                   na.strings = c(""))
+```
+
+## Data cleaning
+
+```{r}
+trails <- trails[!is.na(trails$time), ]
+
+# Function to convert H:M:S to seconds
+hms_to_seconds <- function(time_string) {
+  # Split the time string into hours, minutes, and seconds
+  time_components <- strsplit(time_string, ":")[[1]]
+
+  # Extract hours, minutes, and seconds
+  hours <- as.numeric(time_components[1])
+  minutes <- as.numeric(time_components[2])
+  seconds <- as.numeric(time_components[3])
+
+  # Calculate total seconds
+  total_seconds <- (hours * 3600) + (minutes * 60) + seconds
+
+  return(total_seconds)
+}
+
+# time to hours
+# form H:M:S
+time_hour <- sapply(as.character(trails$time), hms_to_seconds) / 3600
+
+trails$time <- time_hour
+```
+
+## Linear regression
+
+```{r}
+# Linear regression
+model <- lm(time ~ distance, data = trails)
+
+# Plot the data
+plot(trails$distance, trails$time,
+     xlab = "Distance (km)", ylab = "Time (hours)")
+
+# Add the regression line
+abline(model, col = "red", lwd = 2)
+```

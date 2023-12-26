@@ -1,0 +1,1021 @@
+---
+title: "Dataset analysis"
+author: "Giacomo Rosin"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    theme: cosmo
+    toc: true
+    number_sections: false
+    toc_depth: 2
+    # code_folding: show
+---
+
+TODO:
+- need a way to group trails by name and subname (and date)
+- maybe a function for analysing a column of a certain type
+- likely useful to print NAs (and "hidden NAs") percentage
+- don't use stringsAsFactors=TRUE because doesn't handle NAs well
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, cache=TRUE)
+```
+
+# Test
+
+```{r libs, results='hide', message=FALSE, warning=FALSE}
+library(dplyr)
+library(ggplot2)
+```
+
+```{r seed}
+set.seed(123)
+```
+
+Load dataset
+
+TODO: create a dataset for races only (maybe with a variable has_finishers
+or better finishers_count)
+
+
+TODO: remember that I need to keep updated also the `races` dataframe (similar
+to trail2 ?)
+
+
+```{r load_dataset, cache=TRUE}
+trail = read.csv("data/dataset.csv", stringsAsFactors=TRUE, na.strings=c(""))
+
+# TODO: probably can do better
+# races
+races <- trail |>
+  group_by(race_id) |>
+  mutate(finishers_count = sum(!is.na(time)),
+         dnf_count = sum(rank == "DNF", na.rm = TRUE),
+         true_participants = finishers_count + dnf_count) |>
+  ungroup() |>
+  distinct(race_id, .keep_all = TRUE) |>
+  select(race_id:wind_speed_max, finishers_count, dnf_count, true_participants)
+
+# new (??? empty) dataset
+trail2 = data.frame(trail)
+races2 = data.frame(races)
+```
+
+First of all define a function that converts time strings in the format
+`H:M:S` to seconds. This will be useful for the analysis of time variables.
+
+```{r time_to_seconds_fun}
+# Function to convert H:M:S to seconds
+hms_to_seconds <- function(time_string) {
+  # Split the time string into hours, minutes, and seconds
+  time_components <- strsplit(time_string, ":")[[1]]
+
+  # Extract hours, minutes, and seconds
+  hours <- as.numeric(time_components[1])
+  minutes <- as.numeric(time_components[2])
+  seconds <- as.numeric(time_components[3])
+
+  # Calculate total seconds
+  total_seconds <- (hours * 3600) + (minutes * 60) + seconds
+
+  return(total_seconds)
+}
+```
+
+Dataset columns
+- race_id
+- name
+- subname
+- date
+- distance
+- time_limit
+- start_time
+- elevation_gain
+- elevation_loss
+- aid_stations
+- participants
+- itra_points
+- mountain_level
+- finisher_level
+- city
+- nation
+- terrain_type_paths
+- terrain_type_tracks
+- terrain_type_roads
+- elevation_max
+- elevation_min
+- elevation_avg
+- longest_ascent
+- longest_descent
+- url
+- latitude
+- longitude
+- weather_code
+- temperature_max
+- temperature_min
+- temperature_mean
+- rain_sum
+- wind_speed_max
+- rank
+- runner
+- time
+- age
+- gender
+- nationality
+
+```{r summary}
+summary(trail)
+```
+
+List column names
+
+```{r list_column_names}
+names(trail)
+```
+
+Dataset size
+```{r dataset_size}
+results_count <- length(trail$race_id)
+results_count
+```
+
+## race_id
+
+```{r pre_race_id}
+summary(trail$race_id, maxsum = 5)
+
+race_count <- trail |>
+  select(race_id) |>
+  distinct() |>
+  count()
+
+race_count
+```
+
+## name
+
+```{r pre_name}
+summary(trail$name, maxsum = 5)
+```
+
+## subname
+
+```{r pre_subname}
+summary(trail$subname, maxsum = 5)
+```
+
+## date
+
+TODO: wrong date: https://itra.run/Races/RaceDetails/The.One.Backyard.Ultra.Morocco.Backyard.Ultra.40.Loops/2022/78956
+
+The `date` column is a ``r class(trail$date)`` object.
+We can convert it to a `Date` object.
+
+
+```{r pre_date1}
+date_ = as.Date(trail$date, "%Y/%m/%d")
+```
+
+The summary shows that there are some races that took place before 2013.
+But this is not possible, since the dataset collects races from 2013 to 2023.
+
+```{r pre_date2}
+summary(date_)
+```
+
+We can inspect the races with date < 2013.
+
+```{r pre_date3}
+trail |>
+  select(race_id, date, url) |>
+  filter(date_ < as.Date("2013-01-01")) |>
+  distinct() |>
+  arrange(date)
+```
+
+All but one race have the date 0001-01-01, likely denoting a missing value.
+In fact, by checking the urls, we can see that all these races were cancelled.
+The other race, has date 2007-01-01, and by checking the url, we can see
+it has no reported results. So, since these reported dates are clearly wrong,
+we can set them to NA.
+As we will see later, these races have also other missing values,
+in particular they don't have a finish time, making them useless for our
+analysis.
+
+```{r pre_date4}
+date_[date_ < as.Date("2013-01-01")] <- NA
+trail2$date <- date_
+races2$date <- trail2 |>
+  distinct(race_id, .keep_all = TRUE) |>
+  pull(date)
+
+# summary(trail2$date)
+# summary(races2$date)
+```
+
+Now that the range of dates is correct, we can plot the histogram of dates.
+
+```{r pre_date5}
+trail2 |>
+  mutate(year = as.numeric(format(date, "%Y"))) |>
+  ggplot(aes(x = date, fill = as.factor(year))) +
+  geom_histogram(binwidth = 30, na.rm = TRUE) +
+  scale_x_date(date_breaks = "1 year", date_labels = "%Y") +
+  scale_y_continuous(labels = scales::comma) +
+  labs(x = "Date", y = "Count", fill = "Year",
+       title = "Number of participants")
+
+
+trail2 |>
+  mutate(year = as.numeric(format(date, "%Y"))) |>
+  distinct(race_id, .keep_all = TRUE) |>
+  ggplot(aes(x = date, fill = as.factor(year))) +
+  geom_histogram(binwidth = 30, na.rm = TRUE) +
+  scale_x_date(date_breaks = "1 year", date_labels = "%Y") +
+  scale_y_continuous(labels = scales::comma) +
+  labs(x = "Date", y = "Count", fill = "Year",
+       title = "Number of races")
+```
+
+## distance
+
+
+Problems:
+
+- https://itra.run/Races/RaceDetails/The.One.Backyard.Ultra.Morocco.Backyard.Ultra.40.Loops/2022/78956
+is a last man standing
+
+- [Great Himal Race II] is a multi-stage race
+
+- Races super long are or multi stage, or held in a special loop, or at least
+  must be treated with care, because they require much longer rest times.
+  (likely held out from main analysis)
+
+- Distance = 0
+
+
+
+Distance is a numeric variable with unit km.
+
+```{r pre_distance1}
+summary(trail$distance)
+
+races |>
+  ggplot(aes(x = distance)) +
+  geom_boxplot(outlier.shape = 1) +
+  labs(x = "Distance (km)",
+       title = "Distance") +
+  theme(axis.ticks.y = element_blank(),
+        axis.text.y = element_blank())
+```
+
+The summary and the boxplot highlight some problems with the distance variable.
+First of all there are some races with a distance of 0 km.
+
+```{r pre_distance2}
+zero_km_races_count <- races |>
+  filter(distance == 0) |>
+  count() |>
+  pull()
+
+zero_km_races_count
+```
+
+There are `r zero_km_races_count` races with a distance of 0 km. By checking
+more in depth we can see that all the races with distance 0 km have no
+participants.
+
+```{r pre_distance3}
+# count races with distance == 0 and at least one finisher
+races |>
+  filter(distance == 0 & true_participants > 0) |>
+  count() |>
+  pull()
+```
+
+We can then set the distance of these races to NA.
+
+```{r pre_distance4}
+distance_ <- trail$distance
+distance_[distance_ == 0] <- NA
+```
+
+Another thing to notice is that the distribution of distances is skewed to the
+right, as it can be seen by the previous boxplot, and the following histogram.
+
+```{r pre_distance5}
+races |>
+  ggplot(aes(x = distance)) +
+  geom_histogram(bins = 100) +
+  labs(x = "Distance (km)", y = "Count",
+       title = "Number of races")
+```
+
+If we zoom the histogram to distances greater than 300 km, we can see that
+there are a few races with a really large distance.
+
+```{r pre_distance6}
+races |>
+  filter(distance > 300) |>
+  ggplot(aes(x = distance)) +
+  geom_histogram(bins = 100) +
+  labs(x = "Distance (km)", y = "Count",
+       title = "Number of races")
+
+# TODO: maybe fix scientific notation
+threshold_values <- seq(0, 1000, 100)
+races |>
+  filter(distance > min(threshold_values)) |>
+  count(threshold = cut(distance,
+                        breaks = c(threshold_values, Inf),
+                        include.lowest = TRUE))
+```
+
+We can inspect some of the largest:
+
+```{r pre_distance7}
+# TODO maybe take the 10 largest instead
+races |>
+  filter(distance > 500) |>
+  arrange(desc(distance)) |>
+  select(race_id, distance, name, subname, url) |>
+  data.frame()
+
+races |>
+  arrange(desc(distance)) |>
+  select(race_id, distance, elevation_gain, name, subname, url) |>
+  head(10) |>
+  data.frame()
+```
+
+They are not wrongly collected data, but have something special
+
+Great Himal Race: multi stage race
+
+Goldsteig Ultrarace:
+
+Transylvania Legends: multi stage race (8 stages -> 8 consecutive days)
+
+Oslo Bergen Trail: team race
+
+Ultra Trail Gold Coast: around a loop of 25 km
+
+
+
+TODO: inspect also some of the shortest
+
+For completeness, we can check also the smallest distances.
+
+```{r pre_distance8}
+races |>
+  filter(distance > 0) |>
+  arrange(distance) |>
+  select(race_id, distance, elevation_gain, name, subname, url) |>
+  head(10) |>
+  data.frame()
+```
+
+They all seem legit, excpet for the `2022/79716` one, which seems more
+a test race inserted in the dataset.
+
+To complete the `distance` variable analysis, we can plot the histogram
+of the distances less than 200 km, that are the most common.
+
+We can see that there are some peaks around 21 km (half marathon),
+42 km (marathon), 50 km, 100 km, 160 km (100 miles).
+So nothing strange here.
+
+```{r pre_distance9}
+races |>
+  filter(distance <= 200) |>
+  ggplot(aes(x = distance)) +
+  geom_histogram(bins = 100) +
+  labs(x = "Distance (km)", y = "Count",
+       title = "Number of races by distance (<= 200 km)")
+```
+
+```{r pre_distance10}
+trail2$distance <- distance_
+```
+
+## time_limit
+
+```{r pre_time_limit2}
+summary(trail$time_limit, maxsum = 5)
+
+# convert time_limit to seconds
+time_limit_sec <- sapply(as.character(trail$time_limit), hms_to_seconds)
+time_limit_min <- time_limit_sec / 60
+time_limit_hour <- time_limit_min / 60
+
+summary(time_limit_sec)
+summary(time_limit_min)
+summary(time_limit_hour)
+```
+
+Since generally time limits are in the order of hours, we prefer keeping
+the time limit in hours.
+
+```{r pre_time_limit3}
+trail2$time_limit <- time_limit_hour
+races2$time_limit <- trail2 |>
+  distinct(race_id, .keep_all = TRUE) |>
+  pull(time_limit)
+```
+
+From the boxplot and the histogram you can see that the distribution of
+time limits is extremely skewed to the right.
+
+```{r pre_time_limit4}
+races2 |>
+  ggplot(aes(x = time_limit)) +
+  geom_boxplot(outlier.shape = 1) +
+  labs(x = "Time limit (hours)",
+       title = "Time limit") +
+  theme(axis.ticks.y = element_blank(),
+        axis.text.y = element_blank())
+
+races2 |>
+  ggplot(aes(x = time_limit)) +
+  geom_histogram(bins = 100) +
+  labs(x = "Time limit (hours)", y = "Count",
+       title = "Number of races by time limit")
+```
+
+Can perform a zoom to see better the distribution of time limits less than
+100 hours.
+
+```{r pre_time_limit5}
+races2 |>
+  filter(time_limit < 100) |>
+  ggplot(aes(x = time_limit)) +
+  geom_histogram(bins = 100) +
+  labs(x = "Time limit (hours)", y = "Count",
+       title = "Number of races by time limit")
+
+# TODO remove likely
+races2 |>
+  filter(time_limit > 0, time_limit < 1) |>
+  ggplot(aes(x = time_limit)) +
+  geom_histogram(bins = 60) +
+  labs(x = "Time limit (hours)", y = "Count",
+       title = "Number of races by time limit")
+```
+
+There are a lot of races with time limit 0.
+
+```{r pre_time_limit6}
+races2 |>
+  filter(time_limit == 0) |>
+  count() |>
+  pull()
+```
+
+This of course does not make sense. But it's probably due to the fact that
+0 was used as a default value for missing time limits.
+A missing time limit could be due to the fact that the race organizers
+didn't insert the time limit in the dataset, or that the race has no time limit.
+The second option is unlikely, since the race can't go on forever.
+But maybe for short races organizers didn't bother to insert a time limit.
+
+Here a small sample of races with time limit 0 is reported:
+
+```{r pre_time_limit7}
+# sample 10 races with time_limit == 0
+races2 |>
+  select(race_id, distance, time_limit, url) |>
+  filter(time_limit == 0) |>
+  slice(sample(seq_len(n()), 10)) |>
+  data.frame()
+```
+
+The races with the smalles non-zero time limit are:
+
+```{r pre_time_limit8}
+races2 |>
+  filter(time_limit > 0, time_limit < 1, true_participants > 0) |>
+  arrange(time_limit) |>
+  mutate("time_limit minutes" = time_limit * 60) |>
+  select(race_id, distance, time_limit, "time_limit minutes", url) |>
+  # head(10) |>
+  data.frame()
+```
+
+The races with the largest time limits are:
+
+```{r pre_time_limit9}
+races2 |>
+  select(race_id, distance, time_limit, url) |>
+  arrange(desc(time_limit)) |>
+  head(10) |>
+  data.frame()
+```
+
+```{r pre_time_limit10}
+races2 |>
+  filter(time_limit > 0, time_limit < 100, distance < 400) |>
+  ggplot(aes(x = distance, y = time_limit)) +
+  geom_point(shape = 1) +
+  facet_wrap(~ true_participants > 0) +
+  labs(x = "Distance (km)", y = "Time limit (hours)",
+       title = "Time limit by distance")
+```
+
+```{r knitr_exit, cache=FALSE}
+knitr::knit_exit()
+```
+
+## start_time
+
+```{r pre_start_time}
+# convert start_time to seconds
+# form H:M:S
+start_time_sec = as.character(trail$start_time)
+start_time_sec = sapply(start_time_sec, hms_to_seconds)
+start_time_min = start_time_sec / 60
+start_time_hour = start_time_min / 60
+
+summary(start_time_sec)
+summary(start_time_min)
+summary(start_time_hour)
+
+# plot start_time
+hist(start_time_sec, breaks=100)
+
+# count start_time == 0
+sum(start_time_sec == 0)
+```
+
+## elevation_gain
+
+Notice that elevation_gain per km has few seemingly large values. But you
+can see that it happens when the distance is very small. So, it's not a
+error in the data, but simply a characteristic of the race.
+
+```{r pre_elevation_gain}
+summary(trail$elevation_gain)
+
+# plot elevation_gain
+hist(trail$elevation_gain, breaks=100)
+
+# boxplot
+boxplot(trail$elevation_gain)
+
+# print trail with min and max elevation_gain
+trail[which.min(trail$elevation_gain),]
+trail[which.max(trail$elevation_gain),]
+
+# count elevation_gain == 0
+sum(trail$elevation_gain == 0)
+
+# plot elevation_gain ~ distance
+plot(trail$distance, trail$elevation_gain)
+
+# plot elevation_gain/distance
+hist(trail$elevation_gain/trail$distance)
+
+# plot elevation_gain/distance ~ distance
+plot(trail$distance, trail$elevation_gain/trail$distance)
+```
+
+## elevation_loss
+
+Interesingly, there is a cluster of trails with elevation_loss == 0, while
+elevation_gain is not 0. Of course, is pretty common to have elevation_gain
+without elevation_loss, but not the other way around (there are negative
+elevation deltas, though)
+
+```{r pre_elevation_loss}
+summary(trail$elevation_loss)
+
+# plot elevation_loss
+hist(trail$elevation_loss, breaks=100)
+
+# boxplot
+boxplot(trail$elevation_loss)
+
+# print trail with min and max elevation_loss
+trail[which.min(trail$elevation_loss),]
+trail[which.max(trail$elevation_loss),]
+
+# count elevation_loss == 0
+sum(trail$elevation_loss == 0)
+
+# plot elevation_loss ~ elevation_gain
+plot(trail$elevation_gain, trail$elevation_loss)
+
+# plot elevation_gain - elevation_loss
+hist(trail$elevation_gain - trail$elevation_loss)
+```
+
+## aid_stations
+
+```{r pre_aid_stations}
+sum(is.na(trail$aid_stations))
+
+# plot aid_stations
+hist(trail$aid_stations, breaks=50)
+
+# min and max aid_stations
+min(trail$aid_stations)
+max(trail$aid_stations)
+
+# print trail with min and max aid_stations
+trail[which.min(trail$aid_stations),]
+trail[which.max(trail$aid_stations),]
+
+# count aid_stations == 0
+sum(trail$aid_stations == 0)
+
+# plot aid_stations ~ distance
+plot(trail$distance, trail$aid_stations)
+```
+
+
+## participants
+
+TODO: compare with true number of participants
+
+```{r pre_participants}
+# true participants per race
+# trail |>
+#   count(race_id)
+
+sum(is.na(trail$participants))
+
+# plot participants
+hist(trail$participants, breaks=100)
+
+# min and max participants
+min(trail$participants)
+max(trail$participants)
+
+# print trail with min and max participants
+trail[which.min(trail$participants),]
+trail[which.max(trail$participants),]
+
+# count participants == 0
+sum(trail$participants == 0)
+```
+
+## itra_points
+
+```{r pre_itra_points}
+summary(trail$itra_points)
+
+# plot itra_points
+hist(trail$itra_points, breaks=10)
+
+# count itra_points == 0 where itra_points is not NA
+sum(trail$itra_points[!is.na(trail$itra_points)] == 0)
+```
+
+## mountain_level
+
+```{r pre_mountain_level}
+summary(trail$mountain_level)
+
+# plot mountain_level
+hist(trail$mountain_level, breaks=10)
+
+# count mountain_level == 0 where mountain_level is not NA
+sum(trail$mountain_level[!is.na(trail$mountain_level)] == 0)
+```
+
+## finisher_level
+
+```{r pre_finisher_level}
+summary(trail$mountain_level)
+
+# plot finisher_level
+hist(trail$finisher_level, breaks = 10)
+
+# count finisher_level == 0 where finisher_level is not NA
+sum(trail$finisher_level[!is.na(trail$finisher_level)] == 0)
+```
+
+
+## city
+
+```{r pre_city}
+summary(trail$city)
+```
+
+## nation
+
+```{r pre_nation}
+summary(trail$nation)
+```
+
+## terrain_type_paths
+
+```{r pre_terrain_type_paths}
+summary(trail$terrain_type_paths)
+
+# plot terrain_type_paths
+hist(trail$terrain_type_paths, breaks=10)
+```
+
+## terrain_type_tracks
+
+```{r pre_terrain_type_tracks}
+summary(trail$terrain_type_tracks)
+
+# plot terrain_type_tracks
+hist(trail$terrain_type_tracks, breaks=10)
+```
+
+## terrain_type_roads
+
+```{r pre_terrain_type_roads}
+summary(trail$terrain_type_roads)
+
+# plot terrain_type_roads
+hist(trail$terrain_type_roads, breaks=10)
+
+# terrain types sum
+terrain_types_sum = (trail$terrain_type_paths
+                     + trail$terrain_type_tracks
+                     + trail$terrain_type_roads)
+
+# plot sum of terrain types
+summary(terrain_types_sum)
+
+# count trails with sum of terrain types == 0
+sum(terrain_types_sum[!is.na(terrain_types_sum)] == 0)
+
+# plot sum of terrain types
+plot(terrain_types_sum)
+```
+
+## elevation_max
+
+```{r pre_elevation_max}
+summary(trail$elevation_max)
+
+# plot elevation_max
+hist(trail$elevation_max, breaks=100)
+
+# print trail with max elevation_max
+trail[which.max(trail$elevation_max),]
+```
+
+## elevation_min
+
+```{r pre_elevation_min}
+summary(trail$elevation_min)
+
+# plot elevation_min
+hist(trail$elevation_min, breaks=100)
+
+# print trail with min and max elevation_min
+trail[which.min(trail$elevation_min), ]
+trail[which.max(trail$elevation_min), ]
+```
+
+## elevation_avg
+
+```{r pre_elevation_avg}
+summary(trail$elevation_avg)
+
+# plot elevation_avg
+hist(trail$elevation_avg, breaks=100)
+```
+
+## longest_ascent
+
+```{r pre_longest_ascent}
+summary(trail$longest_ascent)
+
+# plot longest_ascent
+hist(trail$longest_ascent, breaks=100)
+
+# print trail with max longest_ascent
+trail[which.max(trail$longest_ascent), ]
+```
+
+## longest_descent
+
+```{r pre_longest_descent}
+summary(trail$longest_descent)
+
+# plot longest_descent
+hist(trail$longest_descent, breaks=100)
+
+# print trail with max longest_descent
+trail[which.max(trail$longest_descent), ]
+```
+
+## url
+
+```{r pre_url}
+summary(trail$url)
+```
+
+## latitude
+
+```{r pre_latitude}
+summary(trail$latitude)
+```
+
+## longitude
+
+North America, Europe, China are the most represented regions.
+It's likely that some countries are under represented, due to
+how the data was collected.
+
+```{r pre_longitude}
+summary(trail$longitude)
+
+# plot latitude and longitude
+plot(trail$longitude, trail$latitude)
+```
+
+## weather_code
+
+```{r pre_weather_code}
+summary(trail$weather_code)
+
+weather_code_factor = as.factor(trail$weather_code)
+summary(weather_code_factor)
+
+# plot weather_code_factor
+barplot(table(weather_code_factor))
+```
+
+## temperature_max
+
+```{r pre_temperature_max}
+summary(trail$temperature_max)
+
+# plot temperature_max
+hist(trail$temperature_max, breaks=50)
+
+# print city, nation, date, temperature_max of trail with min and max temperature_max
+trail[which.min(trail$temperature_max), c("city", "nation", "date", "temperature_max")]
+trail[which.max(trail$temperature_max), c("city", "nation", "date", "temperature_max")]
+```
+
+## temperature_min
+
+```{r pre_temperature_min}
+summary(trail$temperature_min)
+
+# plot temperature_min
+hist(trail$temperature_min, breaks=50)
+
+# print city, nation, date, temperature_min of trail with min and max temperature_min
+trail[which.min(trail$temperature_min), c("city", "nation", "date", "temperature_min")]
+trail[which.max(trail$temperature_min), c("city", "nation", "date", "temperature_min")]
+```
+
+## temperature_mean
+
+```{r pre_temperature_mean}
+summary(trail$temperature_mean)
+
+# plot temperature_mean
+hist(trail$temperature_mean, breaks=50)
+
+# print city, nation, date, temperature_mean of trail with min and max temperature_mean
+trail[which.min(trail$temperature_mean), c("city", "nation", "date", "temperature_mean")]
+trail[which.max(trail$temperature_mean), c("city", "nation", "date", "temperature_mean")]
+```
+
+## rain_sum
+
+```{r pre_rain_sum}
+summary(trail$rain_sum)
+
+# plot rain_sum
+hist(trail$rain_sum, breaks=50)
+
+# print city, nation, date, rain_sum of trail with max rain_sum
+trail[which.max(trail$rain_sum), c("city", "nation", "date", "rain_sum")]
+```
+
+## wind_speed_max
+
+```{r pre_wind_speed_max}
+summary(trail$wind_speed_max)
+
+# plot wind_speed_max
+hist(trail$wind_speed_max, breaks=50)
+
+# print city, nation, date, wind_speed_max of trail with max wind_speed_max
+trail[which.max(trail$wind_speed_max), c("city", "nation", "date", "wind_speed_max")]
+```
+
+## rank
+
+```{r pre_rank}
+summary(trail$rank)
+
+# rank_numeric = as.numeric(trail$rank[trail$rank != "DNF"])
+rank_numeric = as.numeric(as.character(trail$rank))
+summary(rank_numeric)
+
+# plot rank
+hist(rank_numeric, breaks = 100)
+
+# plot(rank_numeric ~ seq(1, length(rank_numeric)))
+
+# trail with max rank
+trail[which.max(rank_numeric), c("name", "subname", "url", "rank")]
+```
+
+## runner
+
+```{r pre_runner}
+summary(trail$runner)
+```
+
+## time
+
+```{r pre_time}
+summary(trail$time)
+
+# time to seconds
+# form H:M:S
+time_sec = as.character(trail$time)
+time_sec = sapply(time_sec, hms_to_seconds)
+
+# time to minutes
+time_min = time_sec / 60
+
+# time to hours
+time_hour = time_min / 60
+
+# summary
+summary(time_sec)
+summary(time_min)
+summary(time_hour)
+
+# boxplot
+boxplot(time_hour)
+
+# plot time
+hist(time_sec, breaks = 100)
+hist(time_min, breaks = 100)
+hist(time_hour, breaks = 100)
+
+# print trail with min and max time for rank == 1
+trail[trail$rank == 1,][which.min(time_sec[trail$rank == 1]), c("distance", "elevation_gain", "time")]
+trail[trail$rank == 1,][which.max(time_sec[trail$rank == 1]), c("distance", "elevation_gain", "time")]
+```
+
+## age
+
+Probably drop unreasonable values.
+```{r pre_age}
+summary(trail$age)
+
+# count age <= 0
+sum(trail$age[!is.na(trail$age)] <= 0)
+sum(trail$age[!is.na(trail$age)] == 0)
+sum(trail$age[!is.na(trail$age)] <= 4)
+sum(trail$age[!is.na(trail$age)] <= 10)
+sum(trail$age[!is.na(trail$age)] >= 100)
+sum(trail$age[!is.na(trail$age)] >= 150)
+
+trail$age[trail$age >= 100 & !is.na(trail$age)]
+trail[trail$age >= 100 & !is.na(trail$age), c("age", "distance", "elevation_gain", "time") ]
+
+plot(trail$age[trail$age >= 100])
+
+age = trail$age
+age[age <= 0] <- NA
+age[age >= 150] <- NA
+
+# boxplot
+boxplot(age)
+
+# plot age
+hist(trail$age, breaks = 50)
+hist(age, breaks = 50)
+
+# print trail with min and max age
+trail[which.min(trail$age), ]
+trail[which.max(trail$age), ]
+```
+
+## gender
+
+```{r pre_gender}
+summary(trail$gender)
+
+gender = trail$gender
+gender[gender == ""] <- NA
+gender <- droplevels(gender)
+
+# plot gender
+barplot(table(trail$gender))
+barplot(table(gender))
+```
+
+
+## nationality
+
+```{r pre_nationality}
+summary(trail$nationality)
+```
