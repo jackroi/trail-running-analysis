@@ -491,13 +491,17 @@ races2 |>
 
 The races with the smalles non-zero time limit are:
 
+TODO: there are several wrong values, maybe set to NA using a trivial
+linear threshold from the distance (expect the distance to be more trustable)
+
 ```{r pre_time_limit8}
 races2 |>
-  filter(time_limit > 0, time_limit < 1, true_participants > 0) |>
+  # filter(time_limit > 0, time_limit < 0.5) |>
+  filter(time_limit > 0) |>
   arrange(time_limit) |>
   mutate("time_limit minutes" = time_limit * 60) |>
   select(race_id, distance, time_limit, "time_limit minutes", url) |>
-  # head(10) |>
+  head(10) |>
   data.frame()
 ```
 
@@ -511,50 +515,95 @@ races2 |>
   data.frame()
 ```
 
+Here a plot of time limit by distance, zoomed.
+There are some clear outliers, close to the x axis, that are almost certainly
+wrong values. Then there is another cluster of possible outliers, closer to
+the y axis, that likely come from the fact that a lot of races have several
+distances, and the time limit is maybe setted for the longest distance.
+
 ```{r pre_time_limit10}
 races2 |>
   filter(time_limit > 0, time_limit < 100, distance < 400) |>
   ggplot(aes(x = distance, y = time_limit)) +
   geom_point(shape = 1) +
-  facet_wrap(~ true_participants > 0) +
   labs(x = "Distance (km)", y = "Time limit (hours)",
        title = "Time limit by distance")
 ```
 
-```{r knitr_exit, cache=FALSE}
-knitr::knit_exit()
-```
-
 ## start_time
 
-```{r pre_start_time}
+```{r pre_start_time1}
+summary(trail$start_time, maxsum = 5)
+
 # convert start_time to seconds
-# form H:M:S
-start_time_sec = as.character(trail$start_time)
-start_time_sec = sapply(start_time_sec, hms_to_seconds)
-start_time_min = start_time_sec / 60
-start_time_hour = start_time_min / 60
+start_time_sec <- sapply(as.character(trail$start_time), hms_to_seconds)
+start_time_min <- start_time_sec / 60
+start_time_hour <- start_time_min / 60
 
 summary(start_time_sec)
 summary(start_time_min)
 summary(start_time_hour)
+```
 
-# plot start_time
-hist(start_time_sec, breaks=100)
+Since generally start times are in the order of hours, we prefer keeping
+the start time in hours.
 
-# count start_time == 0
-sum(start_time_sec == 0)
+```{r pre_start_time2}
+trail2$start_time <- start_time_hour
+races2$start_time <- trail2 |>
+  distinct(race_id, .keep_all = TRUE) |>
+  pull(start_time)
+```
+
+From the histogram you can see that most races start in the
+morning, with a peak around 8 am.
+There is again a problem with the missing values, that are set to 0.
+An higher number of races starting at 0 am could be plausible, but
+not so many.
+
+```{r pre_start_time3}
+races2 |>
+  ggplot(aes(x = start_time)) +
+  geom_histogram(breaks = seq(0, 24, 0.5)) +
+  scale_x_continuous(breaks = seq(0, 24, 2)) +
+  labs(x = "Start time (hours)", y = "Count",
+       title = "Number of races by start time")
+```
+
+So it likely better to set them to NA.
+
+```{r pre_start_time4}
+trail2$start_time <- na_if(trail2$start_time, 0)
+races2$start_time <- na_if(races2$start_time, 0)
 ```
 
 ## elevation_gain
+
+
 
 Notice that elevation_gain per km has few seemingly large values. But you
 can see that it happens when the distance is very small. So, it's not a
 error in the data, but simply a characteristic of the race.
 
-```{r pre_elevation_gain}
+```{r pre_elevation_gain1}
 summary(trail$elevation_gain)
 
+races |>
+  ggplot(aes(x = elevation_gain)) +
+  geom_boxplot(outlier.shape = 1) +
+  labs(x = "Elevation gain (m)",
+       title = "Elevation gain") +
+  theme(axis.ticks.y = element_blank(),
+        axis.text.y = element_blank())
+
+races |>
+  ggplot(aes(x = elevation_gain)) +
+  geom_histogram(bins = 100) +
+  labs(x = "Elevation gain (m)", y = "Count",
+       title = "Number of races by elevation gain")
+```
+
+```{r pre_elevation_gain2}
 # plot elevation_gain
 hist(trail$elevation_gain, breaks=100)
 
@@ -576,6 +625,10 @@ hist(trail$elevation_gain/trail$distance)
 
 # plot elevation_gain/distance ~ distance
 plot(trail$distance, trail$elevation_gain/trail$distance)
+```
+
+```{r knitr_exit, cache=FALSE}
+knitr::knit_exit()
 ```
 
 ## elevation_loss
