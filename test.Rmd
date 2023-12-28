@@ -45,6 +45,9 @@ to trail2 ?)
 ```{r load_dataset, cache=TRUE}
 trail = read.csv("data/dataset.csv", stringsAsFactors=TRUE, na.strings=c(""))
 
+# TODO: probably save trail_orig, trail, races_orig, and races, and then
+# use always trail and races, and use *_orig version only if needed.
+
 # TODO: probably can do better
 # races
 races <- trail |>
@@ -603,29 +606,124 @@ races |>
        title = "Number of races by elevation gain")
 ```
 
+The summary and the boxplot highlight some problems with the elevation_gain
+variable. There are clearly some wrong values.
+Here a table showing the distribution of elevation gains.
+There are 3 races with more than 1e7 m of elevation gain, which is clearly
+wrong. (TODO check)
+
 ```{r pre_elevation_gain2}
-# plot elevation_gain
-hist(trail$elevation_gain, breaks=100)
+# TODO: maybe fix scientific notation
 
-# boxplot
-boxplot(trail$elevation_gain)
-
-# print trail with min and max elevation_gain
-trail[which.min(trail$elevation_gain),]
-trail[which.max(trail$elevation_gain),]
-
-# count elevation_gain == 0
-sum(trail$elevation_gain == 0)
-
-# plot elevation_gain ~ distance
-plot(trail$distance, trail$elevation_gain)
-
-# plot elevation_gain/distance
-hist(trail$elevation_gain/trail$distance)
-
-# plot elevation_gain/distance ~ distance
-plot(trail$distance, trail$elevation_gain/trail$distance)
+# sequence with exponential growth
+exponents = seq(0, 7, 1)
+threshold_values <- 10 ** exponents
+races |>
+  filter(elevation_gain >= min(threshold_values)) |>
+  count(threshold = cut(elevation_gain,
+                        breaks = c(threshold_values, Inf),
+                        include.lowest = TRUE))
 ```
+
+The races with largest elevation gain are:
+
+```{r pre_elevation_gain3}
+races |>
+  arrange(desc(elevation_gain)) |>
+  select(race_id, distance, elevation_gain, name, subname, url) |>
+  head(10) |>
+  data.frame()
+```
+
+The races over `1e7` have for sure an error. There is no way there is so much
+elevation gain, also considering the length of the races.
+For the others it could be reasonable.
+TODO check races urls
+
+There are also races with 0 elevation gain.
+
+```{r pre_elevation_gain4}
+races |>
+  filter(elevation_gain == 0) |>
+  count() |>
+  pull()
+```
+
+Here it is a random sample of these races:
+
+TODO: FIX FACT THAT THERE ARE STILL RACES WITH DIST == 0
+(that is also fix namings at the start)
+
+```{r pre_elevation_gain5}
+# sample 10 races with time_limit == 0
+races2 |>
+  select(race_id, distance, elevation_gain, name, subname, url) |>
+  filter(elevation_gain == 0) |>
+  slice(sample(seq_len(n()), 10)) |>
+  data.frame()
+```
+
+The races with the smallest elevation gain (not 0):
+
+```{r pre_elevation_gain6}
+races |>
+  filter(elevation_gain > 0) |>
+  arrange(elevation_gain) |>
+  select(race_id, distance, elevation_gain, name, subname, url) |>
+  head(10) |>
+  data.frame()
+```
+
+Again, without cheking in detail they could be legit.
+
+
+Fix wrong values
+
+```{r pre_elevation_gain7}
+trail2$elevation_gain <- replace(trail2$elevation_gain,
+                                 trail2$elevation_gain > 1e7, NA)
+races2$elevation_gain <- replace(races2$elevation_gain,
+                                 races2$elevation_gain > 1e7, NA)
+```
+
+Plot again without outliers
+
+```{r pre_elevation_gain8}
+races2 |>
+  ggplot(aes(x = elevation_gain)) +
+  geom_boxplot(outlier.shape = 1, na.rm = TRUE) +
+  labs(x = "Elevation gain (m)",
+       title = "Elevation gain") +
+  theme(axis.ticks.y = element_blank(),
+        axis.text.y = element_blank())
+
+races2 |>
+  ggplot(aes(x = elevation_gain)) +
+  geom_histogram(bins = 100, na.rm = TRUE) +
+  labs(x = "Elevation gain (m)", y = "Count",
+       title = "Number of races by elevation gain")
+```
+
+Plot relations
+
+```{r pre_elevation_gain4444}
+# # plot elevation_gain ~ distance
+# plot(trail$distance, trail$elevation_gain)
+
+# # plot elevation_gain/distance
+# hist(trail$elevation_gain/trail$distance)
+
+# # plot elevation_gain/distance ~ distance
+# plot(trail$distance, trail$elevation_gain/trail$distance)
+```
+
+Set to NA the wrong values.
+
+```{r pre_elevation_gain4444444444444444444}
+
+```
+
+TODO: try plot again without the wrong values
 
 ```{r knitr_exit, cache=FALSE}
 knitr::knit_exit()
