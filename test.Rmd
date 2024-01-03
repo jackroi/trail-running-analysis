@@ -18,6 +18,8 @@ TODO:
 - don't use stringsAsFactors=TRUE because doesn't handle NAs well
 - probably don't print urls (and often names and subnames), since the race_id
   is sufficient to later retrieve them.
+- check about races that are relays (such as 2021/71788) and teams (2021/71789)
+- check if races with gain - loss > 8000 (can be legit)
 
 ```{r setup, include=FALSE}
 knitr::opts_chunk$set(echo = TRUE, cache=TRUE)
@@ -297,7 +299,7 @@ Problems:
 - https://itra.run/Races/RaceDetails/The.One.Backyard.Ultra.Morocco.Backyard.Ultra.40.Loops/2022/78956
 is a last man standing
 
-- [Great Himal Race II] is a multi-stage race
+- [Great Himal Race II] is a multi-stage race (also 2014/8106)
 
 - Races super long are or multi stage, or held in a special loop, or at least
   must be treated with care, because they require much longer rest times.
@@ -851,8 +853,6 @@ against the distance, and highlight the fixed outliers.
 
 ## elevation_loss
 
-TODO
-
 The total elevation loss during the race in meters.
 
 ```{r pre_elevation_loss1}
@@ -871,7 +871,7 @@ The summary and the boxplot highlight some possible problems with the
 `elevation_loss` variable. There are some extremely large reported values.
 Here it is a table showing the distribution of elevation losses.
 
-```{r pre_elevation_loss4}
+```{r pre_elevation_loss2}
 # sequence with exponential growth
 exponents = seq(0, 7, 1)
 threshold_values <- 10 ** exponents
@@ -884,7 +884,7 @@ races |>
 
 The races with largest elevation loss are:
 
-```{r pre_elevation_loss5}
+```{r pre_elevation_loss3}
 races |>
   mutate("loss_per_km" = elevation_loss / distance) |>
   select(race_id, distance, elevation_loss, loss_per_km, name, subname, url) |>
@@ -894,10 +894,10 @@ races |>
 ```
 
 The races over `1e7` meters have for sure an error. There is no way there
-is so much elevation gain, also considering the length of the races.
+is so much elevation loss, also considering the length of the races.
 So we can set these values to NA.
 
-```{r pre_elevation_loss6}
+```{r pre_elevation_loss4}
 trail$elevation_loss <- replace(trail$elevation_loss,
                                 trail$elevation_loss > 1e7, NA)
 races$elevation_loss <- replace(races$elevation_loss,
@@ -907,10 +907,10 @@ races$elevation_loss <- replace(races$elevation_loss,
 For what concerns the other races, the reported values could be legit.
 Specially considering that they are pretty long races.
 To understand if the values are legit, it's more effective to look at the
-elevation gain per km (elevation gain divided by distance).
-Here it is a table showing the distribution of elevation gain per km.
+elevation loss per km (elevation loss divided by distance).
+Here it is a table showing the distribution of elevation loss per km.
 
-```{r pre_elevation_loss555}
+```{r pre_elevation_loss5}
 threshold_values <- seq(0, 1000, 100)
 races |>
   filter(!is.na(elevation_loss), !is.na(distance)) |>
@@ -922,9 +922,9 @@ races |>
                               dig.lab = 5))
 ```
 
-And the races with the largest elevation gain per km are:
+And the races with the largest elevation loss per km are:
 
-```{r pre_elevation_loss55555}
+```{r pre_elevation_loss6}
 races |>
   filter(!is.na(elevation_loss), !is.na(distance)) |>
   mutate("loss_per_km" = elevation_loss / distance) |>
@@ -937,64 +937,74 @@ races |>
 By analysing one by one these races (by checking the corresponding url, or
 by searching information on internet) we can see that:
 
-* `2022/76245` and `2022/76849` have, without any doubt, an incorrectly reported
-  elevation gain. Such an elevation gain in such a short distance is not
-  possible anywhere in the world.
-* `2014/9006` is also wrong. (todo FIX LOSS)
-* `2020/60027` has the elevation gain reported in feet, so we can convert it
-  to meters.
-* `2022/76494` and `2021/70807` have the elevation gain multiplied by 10,
-  so we can divide it by 10 (same for the elevation loss of `2022/76494` (TODO)).
-* `2022/75394`, `2020/55531`, `2019/38277`, and `2021/66877` are correct,
-  they are so called vertical kilometers or skyraces, where the elevation
-  gain is pretty high, but for a short distance.
+* `2021/68054`, `2022/79293`, `2022/74447`, and `2019/45929` have the
+  elevation loss incorrectly reported, and all of them have true loss equal
+  to 0, they are "vertical" races.
+* `2021/71789` and `2022/76494` have the elevation loss multiplied by 10,
+  so we can divide it by 10.
+* `2014/8106` have a wrong elevation loss, and the true one is equal to
+  the elevation gain.
+* `2014/9006` and `2021/72417` are wrong, but the true elevation loss is
+  unknown.
+* `2017/23567` is correct.
 
-```{r pre_elevation_loss555555}
-# 2022/76245 and 2022/76849
-race_ids <- c("2022/76245", "2022/76849", "2014/9006")
-trail$elevation_gain <- replace(trail$elevation_gain,
+```{r pre_elevation_loss7}
+# `2021/68054`, `2022/79293`, `2022/74447`, and `2019/45929`
+race_ids <- c("2021/68054", "2022/79293", "2022/74447", "2019/45929")
+trail$elevation_loss <- replace(trail$elevation_loss,
+                                trail$race_id %in% race_ids,
+                                0)
+races$elevation_loss <- replace(races$elevation_loss,
+                                races$race_id %in% race_ids,
+                                0)
+
+# `2021/71789`
+race_id <- "2021/71789"
+new_elevation_loss <- races$elevation_gain[races$race_id == race_id] / 10
+trail$elevation_loss <- replace(trail$elevation_loss,
+                                trail$race_id == race_id,
+                                new_elevation_loss)
+races$elevation_loss <- replace(races$elevation_loss,
+                                races$race_id == race_id,
+                                new_elevation_loss)
+
+# `2022/76494`
+race_id <- "2022/76494"
+new_elevation_loss <- races$elevation_loss[races$race_id == race_id] / 10
+trail$elevation_loss <- replace(trail$elevation_loss,
+                                trail$race_id == race_id,
+                                new_elevation_loss)
+races$elevation_loss <- replace(races$elevation_loss,
+                                races$race_id == race_id,
+                                new_elevation_loss)
+
+# `2014/8106`
+race_id <- "2014/8106"
+new_elevation_loss <- races$elevation_gain[races$race_id == race_id]
+trail$elevation_loss <- replace(trail$elevation_loss,
+                                trail$race_id == race_id,
+                                new_elevation_loss)
+races$elevation_loss <- replace(races$elevation_loss,
+                                races$race_id == race_id,
+                                new_elevation_loss)
+
+# `2014/9006` and `2021/72417`
+race_ids <- c("2014/9006", "2021/72417")
+trail$elevation_loss <- replace(trail$elevation_loss,
                                 trail$race_id %in% race_ids,
                                 NA)
-races$elevation_gain <- replace(races$elevation_gain,
+races$elevation_loss <- replace(races$elevation_loss,
                                 races$race_id %in% race_ids,
                                 NA)
-
-# 2020/60027
-race_id <- "2020/60027"
-new_elevation_gain <- races$elevation_gain[races$race_id == race_id] / 3.28084
-trail$elevation_gain <- replace(trail$elevation_gain,
-                                trail$race_id == race_id,
-                                new_elevation_gain)
-races$elevation_gain <- replace(races$elevation_gain,
-                                races$race_id == race_id,
-                                new_elevation_gain)
-
-# 2022/76494
-race_id <- "2022/76494"
-new_elevation_gain <- races$elevation_gain[races$race_id == race_id] / 10
-trail$elevation_gain <- replace(trail$elevation_gain,
-                                trail$race_id == race_id,
-                                new_elevation_gain)
-races$elevation_gain <- replace(races$elevation_gain,
-                                races$race_id == race_id,
-                                new_elevation_gain)
-
-# 2021/70807
-race_id <- "2021/70807"
-new_elevation_gain <- races$elevation_gain[races$race_id == race_id] / 10
-trail$elevation_gain <- replace(trail$elevation_gain,
-                                trail$race_id == race_id,
-                                new_elevation_gain)
-races$elevation_gain <- replace(races$elevation_gain,
-                                races$race_id == race_id,
-                                new_elevation_gain)
 ```
 
-There are also races with 0 elevation gain. It's likely that some of them
+There are also races with 0 elevation loss. It's likely that some of them
 are incorrectly reported, but it's not worth checking them one by one.
-We can eventually keep in consideration this fact during the analysis.
+Moreover, it's likely that most of them are legit, since it's pretty common
+to have elevation gain without elevation loss (instead, is much less common
+the other way around).
 
-```{r pre_elevation_loss66666}
+```{r pre_elevation_loss8}
 races |>
   filter(elevation_loss == 0) |>
   count() |>
@@ -1003,7 +1013,7 @@ races |>
 
 Here it is a random sample of these races:
 
-```{r pre_elevation_loss7}
+```{r pre_elevation_loss9}
 # sample 10 races with time_limit == 0
 races |>
   select(race_id, distance, elevation_loss, name, subname, url) |>
@@ -1012,13 +1022,13 @@ races |>
   data.frame()
 ```
 
-The races with the smallest elevation gain (not 0):
+The races with the smallest elevation loss (not 0):
 
-```{r pre_elevation_loss9}
+```{r pre_elevation_loss10}
 races |>
-  filter(elevation_gain > 0) |>
-  arrange(elevation_gain) |>
-  select(race_id, distance, elevation_gain, name, subname, url) |>
+  filter(elevation_loss > 0) |>
+  arrange(elevation_loss) |>
+  select(race_id, distance, elevation_loss, name, subname, url) |>
   head(10) |>
   data.frame()
 ```
@@ -1030,62 +1040,51 @@ that now look better.
 
 ```{r pre_elevation_loss11}
 races |>
-  ggplot(aes(x = elevation_gain)) +
+  ggplot(aes(x = elevation_loss)) +
   geom_boxplot(outlier.shape = 1, na.rm = TRUE) +
-  labs(x = "Elevation gain (m)",
-       title = "Elevation gain") +
+  labs(x = "Elevation loss (m)",
+       title = "Elevation loss") +
   theme(axis.ticks.y = element_blank(),
         axis.text.y = element_blank())
 
 races |>
-  ggplot(aes(x = elevation_gain)) +
+  ggplot(aes(x = elevation_loss)) +
   geom_histogram(bins = 100, na.rm = TRUE) +
-  labs(x = "Elevation gain (m)", y = "Count",
-       title = "Number of races by elevation gain")
+  labs(x = "Elevation loss (m)", y = "Count",
+       title = "Number of races by elevation loss")
 ```
 
 Plot relations (TODO: decide if makes sense)
 
-Just to show that what we have done makes sense, we can plot the elevation gain
+Just to show that what we have done makes sense, we can plot the elevation loss
 against the distance, and highlight the fixed outliers.
 
-```{r pre_elevation_loss4444}
-# old values
-fixed_old <- races_orig |>
-  filter(races$elevation_gain != elevation_gain | is.na(races$elevation_gain))
+```{r pre_elevation_loss12}
+# # old values
+# fixed_old <- races_orig |>
+#   filter(races$elevation_loss != elevation_loss | is.na(races$elevation_loss))
 
-# new values
-fixed_new <- races |>
-  filter(races_orig$elevation_gain != elevation_gain)
+# # new values
+# fixed_new <- races |>
+#   filter(races_orig$elevation_loss != elevation_loss)
 
-# plot elevation_gain ~ distance
-races |>
-  ggplot(aes(x = distance, y = elevation_gain)) +
-  geom_point(shape = 1, na.rm = TRUE) +
-  geom_point(data = fixed_old,
-             shape = 1,
-             colour = "red",
-             na.rm = TRUE) +
-  geom_point(data = fixed_new,
-             shape = 1,
-             colour = "green",
-             na.rm = TRUE) +
-  xlim(0, 1500) +
-  ylim(0, 81000) +
-  labs(x = "Distance (km)", y = "Elevation gain (m)",
-       title = "Elevation gain by distance")
+# # plot elevation_loss ~ distance
+# races |>
+#   ggplot(aes(x = distance, y = elevation_loss)) +
+#   geom_point(shape = 1, na.rm = TRUE) +
+#   geom_point(data = fixed_old,
+#              shape = 1,
+#              colour = "red",
+#              na.rm = TRUE) +
+#   geom_point(data = fixed_new,
+#              shape = 1,
+#              colour = "green",
+#              na.rm = TRUE) +
+#   xlim(0, 1500) +
+#   ylim(0, 81000) +
+#   labs(x = "Distance (km)", y = "Elevation loss (m)",
+#        title = "Elevation loss by distance")
 ```
-
-
-
-
-
-TODO (
-Interesingly, there is a cluster of trails with elevation_loss == 0, while
-elevation_gain is not 0. Of course, is pretty common to have elevation_gain
-without elevation_loss, but not the other way around (there are negative
-elevation deltas, though)
-)
 
 ```{r knitr_exit, cache=FALSE}
 knitr::knit_exit()
