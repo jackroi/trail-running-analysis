@@ -16,6 +16,8 @@ TODO:
 - maybe a function for analysing a column of a certain type
 - likely useful to print NAs (and "hidden NAs") percentage
 - don't use stringsAsFactors=TRUE because doesn't handle NAs well
+- probably don't print urls (and often names and subnames), since the race_id
+  is sufficient to later retrieve them.
 
 ```{r setup, include=FALSE}
 knitr::opts_chunk$set(echo = TRUE, cache=TRUE)
@@ -43,14 +45,16 @@ to trail2 ?)
 
 
 ```{r load_dataset, cache=TRUE}
-trail = read.csv("data/dataset.csv", stringsAsFactors=TRUE, na.strings=c(""))
+trail_orig = read.csv("data/dataset.csv",
+                      stringsAsFactors=TRUE,
+                      na.strings=c(""))
 
 # TODO: probably save trail_orig, trail, races_orig, and races, and then
 # use always trail and races, and use *_orig version only if needed.
 
 # TODO: probably can do better
 # races
-races <- trail |>
+races_orig <- trail_orig |>
   group_by(race_id) |>
   mutate(finishers_count = sum(!is.na(time)),
          dnf_count = sum(rank == "DNF", na.rm = TRUE),
@@ -60,8 +64,8 @@ races <- trail |>
   select(race_id:wind_speed_max, finishers_count, dnf_count, true_participants)
 
 # new (??? empty) dataset
-trail2 = data.frame(trail)
-races2 = data.frame(races)
+trail <- data.frame(trail_orig)
+races <- data.frame(races_orig)
 ```
 
 First of all define a function that converts time strings in the format
@@ -69,7 +73,7 @@ First of all define a function that converts time strings in the format
 
 ```{r time_to_seconds_fun}
 # Function to convert H:M:S to seconds
-hms_to_seconds <- function(time_string) {
+hms_to_sec <- function(time_string) {
   # Split the time string into hours, minutes, and seconds
   time_components <- strsplit(time_string, ":")[[1]]
 
@@ -86,45 +90,100 @@ hms_to_seconds <- function(time_string) {
 ```
 
 Dataset columns
-- race_id
-- name
-- subname
-- date
-- distance
-- time_limit
-- start_time
-- elevation_gain
-- elevation_loss
-- aid_stations
-- participants
-- itra_points
-- mountain_level
-- finisher_level
-- city
-- nation
-- terrain_type_paths
-- terrain_type_tracks
-- terrain_type_roads
-- elevation_max
-- elevation_min
-- elevation_avg
-- longest_ascent
-- longest_descent
-- url
-- latitude
-- longitude
-- weather_code
-- temperature_max
-- temperature_min
-- temperature_mean
-- rain_sum
-- wind_speed_max
-- rank
-- runner
-- time
-- age
-- gender
-- nationality
+
+1. **race_id**: A unique identifier for each race.
+
+2. **name**: The name of the group of races.
+
+3. **subname**: The name of a specific race within the group.
+
+4. **date**: The date of the race in the format YYYY/MM/DD.
+
+5. **distance**: The distance of the race in kilometers.
+
+6. **time_limit**: The time limit for completing the race in the format H:M:S.
+
+7. **start_time**: The starting time of the race in the format H:M:S.
+
+8. **elevation_gain**: The total elevation gain during the race in meters.
+
+9. **elevation_loss**: The total elevation loss during the race in meters.
+
+10. **aid_stations**: The number of aid stations available during the race.
+
+11. **participants**: The number of participants in the race.
+
+12. **itra_points**: Numeric values expressing the overall difficulty of
+  the race, based on the ITRA (International Trail Running Association)
+  rating system.
+
+13. **mountain_level**: A numeric value expressing the level of difficulty
+  of the race with respect to mountains.
+
+14. **finisher_level**: A numeric value expressing the level of runner skill
+  needed to finish the race.
+
+15. **city**: The city where the race takes place.
+
+16. **nation**: The nation (country) where the race is held.
+
+17. **terrain_type_paths**: The fraction of the race on paths,
+  ranging from 0 to 1.
+
+18. **terrain_type_tracks**: The fraction of the race on tracks,
+  ranging from 0 to 1.
+
+19. **terrain_type_roads**: The fraction of the race on roads,
+  ranging from 0 to 1. The sum of paths, tracks, and roads should be 1,
+  though there may be incorrect values.
+
+20. **elevation_max**: The maximum elevation reached during the race in meters.
+
+21. **elevation_min**: The minimum elevation reached during the race in meters.
+
+22. **elevation_avg**: The average elevation during the race in meters.
+
+23. **longest_ascent**: The longest ascent (uphill) section in meters.
+
+24. **longest_descent**: The longest descent (downhill) section in meters.
+
+25. **url**: The URL of the race on the ITRA website.
+
+26. **latitude**: The latitude coordinates of the race location.
+
+27. **longitude**: The longitude coordinates of the race location.
+
+28. **weather_code**: A numeric code representing the weather conditions
+  during the race, following WMO (World Meteorological Organization)
+  interpretation codes.
+
+29. **temperature_max**: The maximum temperature during the race in Celsius.
+
+30. **temperature_min**: The minimum temperature during the race in Celsius.
+
+31. **temperature_mean**: The mean (average) temperature during the race
+  in Celsius.
+
+32. **rain_sum**: The total rainfall during the race in millimeters.
+
+33. **wind_speed_max**: The maximum wind speed during the race in kilometers
+  per hour.
+
+34. **rank**: The position of the runner (1,...,n) or "DNF".
+
+35. **runner**: The name or identifier of the runner.
+
+36. **time**: The time taken by the runner to complete the race in the
+  format H:M:S.
+
+37. **age**: The age of the runner.
+
+38. **gender**: The gender of the runner (M/F).
+
+39. **nationality**: The 3-letter abbreviation of the nationality of the runner.
+
+TODO: all weather related info are about the start day of the race (but
+there are several races that last more than one day)
 
 ```{r summary}
 summary(trail)
@@ -147,12 +206,8 @@ results_count
 ```{r pre_race_id}
 summary(trail$race_id, maxsum = 5)
 
-race_count <- trail |>
-  select(race_id) |>
-  distinct() |>
-  count()
-
-race_count
+races_count <- length(races$race_id)
+races_count
 ```
 
 ## name
@@ -176,23 +231,23 @@ We can convert it to a `Date` object.
 
 
 ```{r pre_date1}
-date_ = as.Date(trail$date, "%Y/%m/%d")
+trail$date <- as.Date(trail$date, "%Y/%m/%d")
+races$date <- as.Date(races$date, "%Y/%m/%d")
 ```
 
 The summary shows that there are some races that took place before 2013.
 But this is not possible, since the dataset collects races from 2013 to 2023.
 
 ```{r pre_date2}
-summary(date_)
+summary(trail$date)
 ```
 
 We can inspect the races with date < 2013.
 
 ```{r pre_date3}
-trail |>
+races |>
   select(race_id, date, url) |>
-  filter(date_ < as.Date("2013-01-01")) |>
-  distinct() |>
+  filter(date < as.Date("2013-01-01")) |>
   arrange(date)
 ```
 
@@ -206,20 +261,25 @@ in particular they don't have a finish time, making them useless for our
 analysis.
 
 ```{r pre_date4}
-date_[date_ < as.Date("2013-01-01")] <- NA
-trail2$date <- date_
-races2$date <- trail2 |>
-  distinct(race_id, .keep_all = TRUE) |>
-  pull(date)
-
-# summary(trail2$date)
-# summary(races2$date)
+trail$date <- replace(trail$date, trail$date < as.Date("2013-01-01"), NA)
+races$date <- replace(races$date, races$date < as.Date("2013-01-01"), NA)
 ```
 
 Now that the range of dates is correct, we can plot the histogram of dates.
 
 ```{r pre_date5}
-trail2 |>
+# histogram of number of races
+races |>
+  mutate(year = as.numeric(format(date, "%Y"))) |>
+  ggplot(aes(x = date, fill = as.factor(year))) +
+  geom_histogram(binwidth = 30, na.rm = TRUE) +
+  scale_x_date(date_breaks = "1 year", date_labels = "%Y") +
+  scale_y_continuous(labels = scales::comma) +
+  labs(x = "Date", y = "Count", fill = "Year",
+       title = "Number of races")
+
+# histogram of number of participants
+trail |>
   mutate(year = as.numeric(format(date, "%Y"))) |>
   ggplot(aes(x = date, fill = as.factor(year))) +
   geom_histogram(binwidth = 30, na.rm = TRUE) +
@@ -227,17 +287,6 @@ trail2 |>
   scale_y_continuous(labels = scales::comma) +
   labs(x = "Date", y = "Count", fill = "Year",
        title = "Number of participants")
-
-
-trail2 |>
-  mutate(year = as.numeric(format(date, "%Y"))) |>
-  distinct(race_id, .keep_all = TRUE) |>
-  ggplot(aes(x = date, fill = as.factor(year))) +
-  geom_histogram(binwidth = 30, na.rm = TRUE) +
-  scale_x_date(date_breaks = "1 year", date_labels = "%Y") +
-  scale_y_continuous(labels = scales::comma) +
-  labs(x = "Date", y = "Count", fill = "Year",
-       title = "Number of races")
 ```
 
 ## distance
@@ -299,8 +348,8 @@ races |>
 We can then set the distance of these races to NA.
 
 ```{r pre_distance4}
-distance_ <- trail$distance
-distance_[distance_ == 0] <- NA
+trail$distance <- na_if(trail$distance, 0)
+races$distance <- na_if(races$distance, 0)
 ```
 
 Another thing to notice is that the distribution of distances is skewed to the
@@ -309,7 +358,7 @@ right, as it can be seen by the previous boxplot, and the following histogram.
 ```{r pre_distance5}
 races |>
   ggplot(aes(x = distance)) +
-  geom_histogram(bins = 100) +
+  geom_histogram(bins = 100, na.rm = TRUE) +
   labs(x = "Distance (km)", y = "Count",
        title = "Number of races")
 ```
@@ -329,9 +378,9 @@ races |>
 threshold_values <- seq(0, 1000, 100)
 races |>
   filter(distance > min(threshold_values)) |>
-  count(threshold = cut(distance,
-                        breaks = c(threshold_values, Inf),
-                        include.lowest = TRUE))
+  count(distance_bin = cut(distance,
+                           breaks = c(threshold_values, Inf),
+                           include.lowest = TRUE))
 ```
 
 We can inspect some of the largest:
@@ -371,7 +420,6 @@ For completeness, we can check also the smallest distances.
 
 ```{r pre_distance8}
 races |>
-  filter(distance > 0) |>
   arrange(distance) |>
   select(race_id, distance, elevation_gain, name, subname, url) |>
   head(10) |>
@@ -397,40 +445,29 @@ races |>
        title = "Number of races by distance (<= 200 km)")
 ```
 
-```{r pre_distance10}
-trail2$distance <- distance_
-```
-
 ## time_limit
 
-```{r pre_time_limit2}
-summary(trail$time_limit, maxsum = 5)
+Time limit to conclude the race.
 
-# convert time_limit to seconds
-time_limit_sec <- sapply(as.character(trail$time_limit), hms_to_seconds)
-time_limit_min <- time_limit_sec / 60
-time_limit_hour <- time_limit_min / 60
+It's a string in the format `H:M:S`. We can convert it to seconds, minutes,
+or hours. Since generally time limits are in the order of hours, we prefer
+keeping the time limit in hours.
 
-summary(time_limit_sec)
-summary(time_limit_min)
-summary(time_limit_hour)
-```
+```{r pre_time_limit1}
+summary(races$time_limit, maxsum = 5)
 
-Since generally time limits are in the order of hours, we prefer keeping
-the time limit in hours.
+# convert time_limit to hours
+trail$time_limit <- sapply(as.character(trail$time_limit), hms_to_sec) / 3600
+races$time_limit <- sapply(as.character(races$time_limit), hms_to_sec) / 3600
 
-```{r pre_time_limit3}
-trail2$time_limit <- time_limit_hour
-races2$time_limit <- trail2 |>
-  distinct(race_id, .keep_all = TRUE) |>
-  pull(time_limit)
+summary(races$time_limit)
 ```
 
 From the boxplot and the histogram you can see that the distribution of
 time limits is extremely skewed to the right.
 
-```{r pre_time_limit4}
-races2 |>
+```{r pre_time_limit2}
+races |>
   ggplot(aes(x = time_limit)) +
   geom_boxplot(outlier.shape = 1) +
   labs(x = "Time limit (hours)",
@@ -438,18 +475,18 @@ races2 |>
   theme(axis.ticks.y = element_blank(),
         axis.text.y = element_blank())
 
-races2 |>
+races |>
   ggplot(aes(x = time_limit)) +
   geom_histogram(bins = 100) +
   labs(x = "Time limit (hours)", y = "Count",
        title = "Number of races by time limit")
 ```
 
-Can perform a zoom to see better the distribution of time limits less than
+We can perform a zoom to better see the distribution of time limits less than
 100 hours.
 
-```{r pre_time_limit5}
-races2 |>
+```{r pre_time_limit3}
+races |>
   filter(time_limit < 100) |>
   ggplot(aes(x = time_limit)) +
   geom_histogram(bins = 100) +
@@ -457,7 +494,7 @@ races2 |>
        title = "Number of races by time limit")
 
 # TODO remove likely
-races2 |>
+races |>
   filter(time_limit > 0, time_limit < 1) |>
   ggplot(aes(x = time_limit)) +
   geom_histogram(bins = 60) +
@@ -467,8 +504,8 @@ races2 |>
 
 There are a lot of races with time limit 0.
 
-```{r pre_time_limit6}
-races2 |>
+```{r pre_time_limit4}
+races |>
   filter(time_limit == 0) |>
   count() |>
   pull()
@@ -483,9 +520,9 @@ But maybe for short races organizers didn't bother to insert a time limit.
 
 Here a small sample of races with time limit 0 is reported:
 
-```{r pre_time_limit7}
+```{r pre_time_limit5}
 # sample 10 races with time_limit == 0
-races2 |>
+races |>
   select(race_id, distance, time_limit, url) |>
   filter(time_limit == 0) |>
   slice(sample(seq_len(n()), 10)) |>
@@ -497,9 +534,9 @@ The races with the smalles non-zero time limit are:
 TODO: there are several wrong values, maybe set to NA using a trivial
 linear threshold from the distance (expect the distance to be more trustable)
 
-```{r pre_time_limit8}
-races2 |>
-  # filter(time_limit > 0, time_limit < 0.5) |>
+```{r pre_time_limit6}
+races |>
+  # filter(time_limit > 0, time_limit < 0.5) |> # TODO remove likely
   filter(time_limit > 0) |>
   arrange(time_limit) |>
   mutate("time_limit minutes" = time_limit * 60) |>
@@ -510,8 +547,8 @@ races2 |>
 
 The races with the largest time limits are:
 
-```{r pre_time_limit9}
-races2 |>
+```{r pre_time_limit7}
+races |>
   select(race_id, distance, time_limit, url) |>
   arrange(desc(time_limit)) |>
   head(10) |>
@@ -524,8 +561,8 @@ wrong values. Then there is another cluster of possible outliers, closer to
 the y axis, that likely come from the fact that a lot of races have several
 distances, and the time limit is maybe setted for the longest distance.
 
-```{r pre_time_limit10}
-races2 |>
+```{r pre_time_limit8}
+races |>
   filter(time_limit > 0, time_limit < 100, distance < 400) |>
   ggplot(aes(x = distance, y = time_limit)) +
   geom_point(shape = 1) +
@@ -535,27 +572,18 @@ races2 |>
 
 ## start_time
 
+Start time is a string in the format `H:M:S`. We can convert it to seconds,
+minutes, or hours. Since generally start times are in the order of hours,
+we prefer keeping the start time in hours.
+
 ```{r pre_start_time1}
-summary(trail$start_time, maxsum = 5)
+summary(races$start_time, maxsum = 5)
 
-# convert start_time to seconds
-start_time_sec <- sapply(as.character(trail$start_time), hms_to_seconds)
-start_time_min <- start_time_sec / 60
-start_time_hour <- start_time_min / 60
+# convert start_time to hours
+trail$start_time <- sapply(as.character(trail$start_time), hms_to_sec) / 3600
+races$start_time <- sapply(as.character(races$start_time), hms_to_sec) / 3600
 
-summary(start_time_sec)
-summary(start_time_min)
-summary(start_time_hour)
-```
-
-Since generally start times are in the order of hours, we prefer keeping
-the start time in hours.
-
-```{r pre_start_time2}
-trail2$start_time <- start_time_hour
-races2$start_time <- trail2 |>
-  distinct(race_id, .keep_all = TRUE) |>
-  pull(start_time)
+summary(races$start_time)
 ```
 
 From the histogram you can see that most races start in the
@@ -564,8 +592,8 @@ There is again a problem with the missing values, that are set to 0.
 An higher number of races starting at 0 am could be plausible, but
 not so many.
 
-```{r pre_start_time3}
-races2 |>
+```{r pre_start_time2}
+races |>
   ggplot(aes(x = start_time)) +
   geom_histogram(breaks = seq(0, 24, 0.5)) +
   scale_x_continuous(breaks = seq(0, 24, 2)) +
@@ -575,21 +603,17 @@ races2 |>
 
 So it likely better to set them to NA.
 
-```{r pre_start_time4}
-trail2$start_time <- na_if(trail2$start_time, 0)
-races2$start_time <- na_if(races2$start_time, 0)
+```{r pre_start_time3}
+trail$start_time <- na_if(trail$start_time, 0)
+races$start_time <- na_if(races$start_time, 0)
 ```
 
 ## elevation_gain
 
-
-
-Notice that elevation_gain per km has few seemingly large values. But you
-can see that it happens when the distance is very small. So, it's not a
-error in the data, but simply a characteristic of the race.
+The total elevation gain during the race in meters.
 
 ```{r pre_elevation_gain1}
-summary(trail$elevation_gain)
+summary(races$elevation_gain)
 
 races |>
   ggplot(aes(x = elevation_gain)) +
@@ -598,51 +622,152 @@ races |>
        title = "Elevation gain") +
   theme(axis.ticks.y = element_blank(),
         axis.text.y = element_blank())
-
-races |>
-  ggplot(aes(x = elevation_gain)) +
-  geom_histogram(bins = 100) +
-  labs(x = "Elevation gain (m)", y = "Count",
-       title = "Number of races by elevation gain")
 ```
 
-The summary and the boxplot highlight some problems with the elevation_gain
-variable. There are clearly some wrong values.
-Here a table showing the distribution of elevation gains.
-There are 3 races with more than 1e7 m of elevation gain, which is clearly
-wrong. (TODO check)
+From the summary, it immediately catches the eye that there are some races
+with a negative elevation gain. This is clearly wrong, so we can set these
+values to NA.
 
 ```{r pre_elevation_gain2}
-# TODO: maybe fix scientific notation
+races |>
+  filter(elevation_gain < 0) |>
+  select(race_id, distance, elevation_gain, elevation_loss, true_participants,
+         name, subname, url)
 
+trail$elevation_gain <- replace(trail$elevation_gain,
+                                trail$elevation_gain < 0, NA)
+races$elevation_gain <- replace(races$elevation_gain,
+                                races$elevation_gain < 0, NA)
+```
+
+Moreover, the summary and the boxplot highlight some possible problems with the
+`elevation_gain` variable. There are some extremely large reported values.
+Here it is a table showing the distribution of elevation gains.
+
+```{r pre_elevation_gain3}
 # sequence with exponential growth
 exponents = seq(0, 7, 1)
 threshold_values <- 10 ** exponents
 races |>
   filter(elevation_gain >= min(threshold_values)) |>
-  count(threshold = cut(elevation_gain,
-                        breaks = c(threshold_values, Inf),
-                        include.lowest = TRUE))
+  count(elevation_gain_bin = cut(elevation_gain,
+                                 breaks = c(threshold_values, Inf),
+                                 include.lowest = TRUE))
 ```
 
 The races with largest elevation gain are:
 
-```{r pre_elevation_gain3}
+```{r pre_elevation_gain4}
 races |>
+  mutate("gain_per_km" = elevation_gain / distance) |>
+  select(race_id, distance, elevation_gain, gain_per_km, name, subname, url) |>
   arrange(desc(elevation_gain)) |>
-  select(race_id, distance, elevation_gain, name, subname, url) |>
   head(10) |>
   data.frame()
 ```
 
-The races over `1e7` have for sure an error. There is no way there is so much
-elevation gain, also considering the length of the races.
-For the others it could be reasonable.
-TODO check races urls
+The races over `1e7` meters have for sure an error. There is no way there
+is so much elevation gain, also considering the length of the races.
+So we can set these values to NA.
 
-There are also races with 0 elevation gain.
+```{r pre_elevation_gain5}
+trail$elevation_gain <- replace(trail$elevation_gain,
+                                trail$elevation_gain > 1e7, NA)
+races$elevation_gain <- replace(races$elevation_gain,
+                                races$elevation_gain > 1e7, NA)
+```
 
-```{r pre_elevation_gain4}
+For what concerns the other races, the reported values could be legit.
+Specially considering that they are pretty long races.
+To understand if the values are legit, it's more effective to look at the
+elevation gain per km (elevation gain divided by distance).
+Here it is a table showing the distribution of elevation gain per km.
+
+```{r pre_elevation_gain6}
+threshold_values <- seq(0, 1000, 100)
+races |>
+  filter(!is.na(elevation_gain), !is.na(distance)) |>
+  mutate("gain_per_km" = elevation_gain / distance) |>
+  filter(gain_per_km > threshold_values[1]) |>
+  count(gain_per_km_bin = cut(gain_per_km,
+                              breaks = c(threshold_values, Inf),
+                              include.lowest = TRUE,
+                              dig.lab = 5))
+```
+
+And the races with the largest elevation gain per km are:
+
+```{r pre_elevation_gain7}
+races |>
+  filter(!is.na(elevation_gain), !is.na(distance)) |>
+  mutate("gain_per_km" = elevation_gain / distance) |>
+  select(race_id, distance, elevation_gain, gain_per_km, name, subname, url) |>
+  arrange(desc(gain_per_km)) |>
+  head(10) |>
+  data.frame()
+```
+
+By analysing one by one these races (by checking the corresponding url, or
+by searching information on internet) we can see that:
+
+* `2022/76245` and `2022/76849` have, without any doubt, an incorrectly reported
+  elevation gain. Such an elevation gain in such a short distance is not
+  possible anywhere in the world.
+* `2014/9006` is also wrong. (todo FIX LOSS)
+* `2020/60027` has the elevation gain reported in feet, so we can convert it
+  to meters.
+* `2022/76494` and `2021/70807` have the elevation gain multiplied by 10,
+  so we can divide it by 10 (same for the elevation loss of `2022/76494` (TODO)).
+* `2022/75394`, `2020/55531`, `2019/38277`, and `2021/66877` are correct,
+  they are so called vertical kilometers or skyraces, where the elevation
+  gain is pretty high, but for a short distance.
+
+```{r pre_elevation_gain8}
+# 2022/76245 and 2022/76849
+race_ids <- c("2022/76245", "2022/76849", "2014/9006")
+trail$elevation_gain <- replace(trail$elevation_gain,
+                                trail$race_id %in% race_ids,
+                                NA)
+races$elevation_gain <- replace(races$elevation_gain,
+                                races$race_id %in% race_ids,
+                                NA)
+
+# 2020/60027
+race_id <- "2020/60027"
+new_elevation_gain <- races$elevation_gain[races$race_id == race_id] / 3.28084
+trail$elevation_gain <- replace(trail$elevation_gain,
+                                trail$race_id == race_id,
+                                new_elevation_gain)
+races$elevation_gain <- replace(races$elevation_gain,
+                                races$race_id == race_id,
+                                new_elevation_gain)
+
+# 2022/76494
+race_id <- "2022/76494"
+new_elevation_gain <- races$elevation_gain[races$race_id == race_id] / 10
+trail$elevation_gain <- replace(trail$elevation_gain,
+                                trail$race_id == race_id,
+                                new_elevation_gain)
+races$elevation_gain <- replace(races$elevation_gain,
+                                races$race_id == race_id,
+                                new_elevation_gain)
+
+# 2021/70807
+race_id <- "2021/70807"
+new_elevation_gain <- races$elevation_gain[races$race_id == race_id] / 10
+trail$elevation_gain <- replace(trail$elevation_gain,
+                                trail$race_id == race_id,
+                                new_elevation_gain)
+races$elevation_gain <- replace(races$elevation_gain,
+                                races$race_id == race_id,
+                                new_elevation_gain)
+```
+
+There are also races with 0 elevation gain. It's likely that some of them
+are incorrectly reported, but it's not worth checking them one by one.
+We can eventually keep in consideration this fact during the analysis.
+
+```{r pre_elevation_gain9}
 races |>
   filter(elevation_gain == 0) |>
   count() |>
@@ -651,12 +776,9 @@ races |>
 
 Here it is a random sample of these races:
 
-TODO: FIX FACT THAT THERE ARE STILL RACES WITH DIST == 0
-(that is also fix namings at the start)
-
-```{r pre_elevation_gain5}
+```{r pre_elevation_gain10}
 # sample 10 races with time_limit == 0
-races2 |>
+races |>
   select(race_id, distance, elevation_gain, name, subname, url) |>
   filter(elevation_gain == 0) |>
   slice(sample(seq_len(n()), 10)) |>
@@ -665,7 +787,7 @@ races2 |>
 
 The races with the smallest elevation gain (not 0):
 
-```{r pre_elevation_gain6}
+```{r pre_elevation_gain11}
 races |>
   filter(elevation_gain > 0) |>
   arrange(elevation_gain) |>
@@ -674,22 +796,13 @@ races |>
   data.frame()
 ```
 
-Again, without cheking in detail they could be legit.
+Again, without checking in detail they could be legit.
 
+With the outliers removed, we can see again the boxplot and the histogram
+that now look better.
 
-Fix wrong values
-
-```{r pre_elevation_gain7}
-trail2$elevation_gain <- replace(trail2$elevation_gain,
-                                 trail2$elevation_gain > 1e7, NA)
-races2$elevation_gain <- replace(races2$elevation_gain,
-                                 races2$elevation_gain > 1e7, NA)
-```
-
-Plot again without outliers
-
-```{r pre_elevation_gain8}
-races2 |>
+```{r pre_elevation_gain12}
+races |>
   ggplot(aes(x = elevation_gain)) +
   geom_boxplot(outlier.shape = 1, na.rm = TRUE) +
   labs(x = "Elevation gain (m)",
@@ -697,66 +810,285 @@ races2 |>
   theme(axis.ticks.y = element_blank(),
         axis.text.y = element_blank())
 
-races2 |>
+races |>
   ggplot(aes(x = elevation_gain)) +
   geom_histogram(bins = 100, na.rm = TRUE) +
   labs(x = "Elevation gain (m)", y = "Count",
        title = "Number of races by elevation gain")
 ```
 
-Plot relations
+Plot relations (TODO: decide if makes sense)
 
-```{r pre_elevation_gain4444}
+Just to show that what we have done makes sense, we can plot the elevation gain
+against the distance, and highlight the fixed outliers.
+
+```{r pre_elevation_gain13}
+# # old values
+# fixed_old <- races_orig |>
+#   filter(races$elevation_gain != elevation_gain | is.na(races$elevation_gain))
+
+# # new values
+# fixed_new <- races |>
+#   filter(races_orig$elevation_gain != elevation_gain)
+
 # # plot elevation_gain ~ distance
-# plot(trail$distance, trail$elevation_gain)
-
-# # plot elevation_gain/distance
-# hist(trail$elevation_gain/trail$distance)
-
-# # plot elevation_gain/distance ~ distance
-# plot(trail$distance, trail$elevation_gain/trail$distance)
-```
-
-Set to NA the wrong values.
-
-```{r pre_elevation_gain4444444444444444444}
-
-```
-
-TODO: try plot again without the wrong values
-
-```{r knitr_exit, cache=FALSE}
-knitr::knit_exit()
+# races |>
+#   ggplot(aes(x = distance, y = elevation_gain)) +
+#   geom_point(shape = 1, na.rm = TRUE) +
+#   geom_point(data = fixed_old,
+#              shape = 1,
+#              colour = "red",
+#              na.rm = TRUE) +
+#   geom_point(data = fixed_new,
+#              shape = 1,
+#              colour = "green",
+#              na.rm = TRUE) +
+#   xlim(0, 1500) +
+#   ylim(0, 81000) +
+#   labs(x = "Distance (km)", y = "Elevation gain (m)",
+#        title = "Elevation gain by distance")
 ```
 
 ## elevation_loss
 
+TODO
+
+The total elevation loss during the race in meters.
+
+```{r pre_elevation_loss1}
+summary(races$elevation_loss)
+
+races |>
+  ggplot(aes(x = elevation_loss)) +
+  geom_boxplot(outlier.shape = 1) +
+  labs(x = "Elevation loss (m)",
+       title = "Elevation loss") +
+  theme(axis.ticks.y = element_blank(),
+        axis.text.y = element_blank())
+```
+
+The summary and the boxplot highlight some possible problems with the
+`elevation_loss` variable. There are some extremely large reported values.
+Here it is a table showing the distribution of elevation losses.
+
+```{r pre_elevation_loss4}
+# sequence with exponential growth
+exponents = seq(0, 7, 1)
+threshold_values <- 10 ** exponents
+races |>
+  filter(elevation_loss >= min(threshold_values)) |>
+  count(elevation_loss_bin = cut(elevation_loss,
+                                 breaks = c(threshold_values, Inf),
+                                 include.lowest = TRUE))
+```
+
+The races with largest elevation loss are:
+
+```{r pre_elevation_loss5}
+races |>
+  mutate("loss_per_km" = elevation_loss / distance) |>
+  select(race_id, distance, elevation_loss, loss_per_km, name, subname, url) |>
+  arrange(desc(elevation_loss)) |>
+  head(10) |>
+  data.frame()
+```
+
+The races over `1e7` meters have for sure an error. There is no way there
+is so much elevation gain, also considering the length of the races.
+So we can set these values to NA.
+
+```{r pre_elevation_loss6}
+trail$elevation_loss <- replace(trail$elevation_loss,
+                                trail$elevation_loss > 1e7, NA)
+races$elevation_loss <- replace(races$elevation_loss,
+                                races$elevation_loss > 1e7, NA)
+```
+
+For what concerns the other races, the reported values could be legit.
+Specially considering that they are pretty long races.
+To understand if the values are legit, it's more effective to look at the
+elevation gain per km (elevation gain divided by distance).
+Here it is a table showing the distribution of elevation gain per km.
+
+```{r pre_elevation_loss555}
+threshold_values <- seq(0, 1000, 100)
+races |>
+  filter(!is.na(elevation_loss), !is.na(distance)) |>
+  mutate("loss_per_km" = elevation_loss / distance) |>
+  filter(loss_per_km > threshold_values[1]) |>
+  count(loss_per_km_bin = cut(loss_per_km,
+                              breaks = c(threshold_values, Inf),
+                              include.lowest = TRUE,
+                              dig.lab = 5))
+```
+
+And the races with the largest elevation gain per km are:
+
+```{r pre_elevation_loss55555}
+races |>
+  filter(!is.na(elevation_loss), !is.na(distance)) |>
+  mutate("loss_per_km" = elevation_loss / distance) |>
+  select(race_id, distance, elevation_loss, loss_per_km, name, subname, url) |>
+  arrange(desc(loss_per_km)) |>
+  head(10) |>
+  data.frame()
+```
+
+By analysing one by one these races (by checking the corresponding url, or
+by searching information on internet) we can see that:
+
+* `2022/76245` and `2022/76849` have, without any doubt, an incorrectly reported
+  elevation gain. Such an elevation gain in such a short distance is not
+  possible anywhere in the world.
+* `2014/9006` is also wrong. (todo FIX LOSS)
+* `2020/60027` has the elevation gain reported in feet, so we can convert it
+  to meters.
+* `2022/76494` and `2021/70807` have the elevation gain multiplied by 10,
+  so we can divide it by 10 (same for the elevation loss of `2022/76494` (TODO)).
+* `2022/75394`, `2020/55531`, `2019/38277`, and `2021/66877` are correct,
+  they are so called vertical kilometers or skyraces, where the elevation
+  gain is pretty high, but for a short distance.
+
+```{r pre_elevation_loss555555}
+# 2022/76245 and 2022/76849
+race_ids <- c("2022/76245", "2022/76849", "2014/9006")
+trail$elevation_gain <- replace(trail$elevation_gain,
+                                trail$race_id %in% race_ids,
+                                NA)
+races$elevation_gain <- replace(races$elevation_gain,
+                                races$race_id %in% race_ids,
+                                NA)
+
+# 2020/60027
+race_id <- "2020/60027"
+new_elevation_gain <- races$elevation_gain[races$race_id == race_id] / 3.28084
+trail$elevation_gain <- replace(trail$elevation_gain,
+                                trail$race_id == race_id,
+                                new_elevation_gain)
+races$elevation_gain <- replace(races$elevation_gain,
+                                races$race_id == race_id,
+                                new_elevation_gain)
+
+# 2022/76494
+race_id <- "2022/76494"
+new_elevation_gain <- races$elevation_gain[races$race_id == race_id] / 10
+trail$elevation_gain <- replace(trail$elevation_gain,
+                                trail$race_id == race_id,
+                                new_elevation_gain)
+races$elevation_gain <- replace(races$elevation_gain,
+                                races$race_id == race_id,
+                                new_elevation_gain)
+
+# 2021/70807
+race_id <- "2021/70807"
+new_elevation_gain <- races$elevation_gain[races$race_id == race_id] / 10
+trail$elevation_gain <- replace(trail$elevation_gain,
+                                trail$race_id == race_id,
+                                new_elevation_gain)
+races$elevation_gain <- replace(races$elevation_gain,
+                                races$race_id == race_id,
+                                new_elevation_gain)
+```
+
+There are also races with 0 elevation gain. It's likely that some of them
+are incorrectly reported, but it's not worth checking them one by one.
+We can eventually keep in consideration this fact during the analysis.
+
+```{r pre_elevation_loss66666}
+races |>
+  filter(elevation_loss == 0) |>
+  count() |>
+  pull()
+```
+
+Here it is a random sample of these races:
+
+```{r pre_elevation_loss7}
+# sample 10 races with time_limit == 0
+races |>
+  select(race_id, distance, elevation_loss, name, subname, url) |>
+  filter(elevation_loss == 0) |>
+  slice(sample(seq_len(n()), 10)) |>
+  data.frame()
+```
+
+The races with the smallest elevation gain (not 0):
+
+```{r pre_elevation_loss9}
+races |>
+  filter(elevation_gain > 0) |>
+  arrange(elevation_gain) |>
+  select(race_id, distance, elevation_gain, name, subname, url) |>
+  head(10) |>
+  data.frame()
+```
+
+Again, without checking in detail they could be legit.
+
+With the outliers removed, we can see again the boxplot and the histogram
+that now look better.
+
+```{r pre_elevation_loss11}
+races |>
+  ggplot(aes(x = elevation_gain)) +
+  geom_boxplot(outlier.shape = 1, na.rm = TRUE) +
+  labs(x = "Elevation gain (m)",
+       title = "Elevation gain") +
+  theme(axis.ticks.y = element_blank(),
+        axis.text.y = element_blank())
+
+races |>
+  ggplot(aes(x = elevation_gain)) +
+  geom_histogram(bins = 100, na.rm = TRUE) +
+  labs(x = "Elevation gain (m)", y = "Count",
+       title = "Number of races by elevation gain")
+```
+
+Plot relations (TODO: decide if makes sense)
+
+Just to show that what we have done makes sense, we can plot the elevation gain
+against the distance, and highlight the fixed outliers.
+
+```{r pre_elevation_loss4444}
+# old values
+fixed_old <- races_orig |>
+  filter(races$elevation_gain != elevation_gain | is.na(races$elevation_gain))
+
+# new values
+fixed_new <- races |>
+  filter(races_orig$elevation_gain != elevation_gain)
+
+# plot elevation_gain ~ distance
+races |>
+  ggplot(aes(x = distance, y = elevation_gain)) +
+  geom_point(shape = 1, na.rm = TRUE) +
+  geom_point(data = fixed_old,
+             shape = 1,
+             colour = "red",
+             na.rm = TRUE) +
+  geom_point(data = fixed_new,
+             shape = 1,
+             colour = "green",
+             na.rm = TRUE) +
+  xlim(0, 1500) +
+  ylim(0, 81000) +
+  labs(x = "Distance (km)", y = "Elevation gain (m)",
+       title = "Elevation gain by distance")
+```
+
+
+
+
+
+TODO (
 Interesingly, there is a cluster of trails with elevation_loss == 0, while
 elevation_gain is not 0. Of course, is pretty common to have elevation_gain
 without elevation_loss, but not the other way around (there are negative
 elevation deltas, though)
+)
 
-```{r pre_elevation_loss}
-summary(trail$elevation_loss)
-
-# plot elevation_loss
-hist(trail$elevation_loss, breaks=100)
-
-# boxplot
-boxplot(trail$elevation_loss)
-
-# print trail with min and max elevation_loss
-trail[which.min(trail$elevation_loss),]
-trail[which.max(trail$elevation_loss),]
-
-# count elevation_loss == 0
-sum(trail$elevation_loss == 0)
-
-# plot elevation_loss ~ elevation_gain
-plot(trail$elevation_gain, trail$elevation_loss)
-
-# plot elevation_gain - elevation_loss
-hist(trail$elevation_gain - trail$elevation_loss)
+```{r knitr_exit, cache=FALSE}
+knitr::knit_exit()
 ```
 
 ## aid_stations
@@ -965,6 +1297,9 @@ summary(trail$url)
 
 ## latitude
 
+TODO: explain that where this is missing, also all the following are missing
+(up to wind_speed_max)
+
 ```{r pre_latitude}
 summary(trail$latitude)
 ```
@@ -1059,6 +1394,8 @@ trail[which.max(trail$wind_speed_max), c("city", "nation", "date", "wind_speed_m
 
 ## rank
 
+TODO: explain that where this is missing, also all the following are missing
+
 ```{r pre_rank}
 summary(trail$rank)
 
@@ -1089,7 +1426,7 @@ summary(trail$time)
 # time to seconds
 # form H:M:S
 time_sec = as.character(trail$time)
-time_sec = sapply(time_sec, hms_to_seconds)
+time_sec = sapply(time_sec, hms_to_sec)
 
 # time to minutes
 time_min = time_sec / 60
