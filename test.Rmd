@@ -1105,7 +1105,7 @@ races |>
 # boxplot (zoomed)
 races |>
   ggplot(aes(x = aid_stations)) +
-  geom_boxplot(outlier.shape = 1) +
+  geom_boxplot(outlier.shape = 1, na.rm = TRUE) +
   xlim(0, 50) +
   labs(x = "Aid stations",
        title = "Aid stations (zoomed)") +
@@ -1209,46 +1209,87 @@ values are wrong (in particular the ones with 0 aid stations).
 We will not spend time to fix these values now, maybe we will come back
 later, if the analysis will show that this variable is important.
 
-```{r knitr_exit, cache=FALSE}
-knitr::knit_exit()
-```
-
 ## participants
 
-TODO: compare with true number of participants
+The number of participants in the race.
 
-```{r pre_participants}
-# true participants per race
-# trail |>
-#   count(race_id)
+Also this variable is extremely noisy and contains a lot of hidden missing
+values (set to 0), and a lot of incorrectly reported values.
+We can say this because we can compute the `true_participants` variable,
+by counting the number of runners present in the ranking of each race.
+The ranking reports both the number of finishers and the number of
+disqualified runners (runners that didn't arrive, or commited some infraction),
+so we can sum them to get the total number of runners. The following summary
+and graph show that the `participants` variable is not reliable.
 
-sum(is.na(trail$participants))
-
-# plot participants
-hist(trail$participants, breaks=100)
-
-# min and max participants
-min(trail$participants)
-max(trail$participants)
-
-# print trail with min and max participants
-trail[which.min(trail$participants),]
-trail[which.max(trail$participants),]
-
-# count participants == 0
-sum(trail$participants == 0)
+```{r pre_participants1}
+summary(races$participants)
+summary(races$true_participants)
 ```
+
+```{r pre_participants2}
+races |>
+  ggplot(aes(x = participants, y = true_participants)) +
+  geom_point(shape = 1, na.rm = TRUE) +
+  geom_abline(slope = 1, intercept = 0, colour = "red") +
+  xlim(0, 10000) +
+  ylim(0, 10000) +
+  labs(x = "Participants", y = "True participants",
+       title = "Participants vs true participants")
+```
+
+The plot shows several types of errors:
+
+* Races with `participants == 0` and `true_participants > 0`: this indicates
+  that often the number of participants is not reported, and it's set to 0.
+* Races with `participants > 0` and `true_participants == 0`: this may be
+  caused by the fact that the ranking was not published, or that the race
+  was cancelled and participants reported the number of subscribed runners.
+* Races with `participants > true_participants`: most of the times the number
+  of `participants` is larger than the number of `true_participants`, but
+  there are also some cases where the opposite happens.
+* Races with `participants < true_participants`: less often the number
+  of `participants` is smaller than the number of `true_participants`.
+
+```{r pre_participants3}
+races |>
+  filter(participants != true_participants) |>
+  count(participants < true_participants)
+```
+
+It's likely that the number of `true_participants` is more reliable, and
+more interesting for our analysis, since we will not be interested in
+races with no results reported.
+
+(TODO: maybe write better)
 
 ## itra_points
 
+Numeric values expressing the overall difficulty of
+the race, based on the ITRA (International Trail Running Association)
+rating system.
+
+(TODO: range in this dataset is 0-6, but can it be different?)
+It goes from 0 to 6, with 0 being the easiest and 6 the hardest.
+
+There are a lot of missing values, but it's not a problem, since we will
+not use this variable in the analysis.
+TODO: likely don't want to use this in the analysis since it's computed
+from the characteristics of the course. And we prefer to extract the
+information from the other predictors.
+
 ```{r pre_itra_points}
-summary(trail$itra_points)
+summary(races$itra_points)
 
-# plot itra_points
-hist(trail$itra_points, breaks=10)
+races |>
+  ggplot(aes(x = itra_points)) +
+  geom_bar(na.rm = TRUE) +
+  labs(x = "ITRA points", y = "Count",
+       title = "ITRA points")
+```
 
-# count itra_points == 0 where itra_points is not NA
-sum(trail$itra_points[!is.na(trail$itra_points)] == 0)
+```{r knitr_exit, cache=FALSE}
+knitr::knit_exit()
 ```
 
 ## mountain_level
