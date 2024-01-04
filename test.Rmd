@@ -648,7 +648,7 @@ Here it is a table showing the distribution of elevation gains.
 
 ```{r pre_elevation_gain3}
 # sequence with exponential growth
-exponents = seq(0, 7, 1)
+exponents <- seq(0, 7, 1)
 threshold_values <- 10 ** exponents
 races |>
   filter(elevation_gain >= min(threshold_values)) |>
@@ -1086,33 +1086,132 @@ against the distance, and highlight the fixed outliers.
 #        title = "Elevation loss by distance")
 ```
 
+## aid_stations
+
+The number of aid stations available during the race.
+
+```{r pre_aid_stations1}
+summary(trail$aid_stations)
+
+# boxplot
+races |>
+  ggplot(aes(x = aid_stations)) +
+  geom_boxplot(outlier.shape = 1) +
+  labs(x = "Aid stations",
+       title = "Aid stations") +
+  theme(axis.ticks.y = element_blank(),
+        axis.text.y = element_blank())
+
+# boxplot (zoomed)
+races |>
+  ggplot(aes(x = aid_stations)) +
+  geom_boxplot(outlier.shape = 1) +
+  xlim(0, 50) +
+  labs(x = "Aid stations",
+       title = "Aid stations (zoomed)") +
+  theme(axis.ticks.y = element_blank(),
+        axis.text.y = element_blank())
+```
+
+This variable is really noisy, in fact, as can be seen in the following,
+there are a lot of races with 0 aid stations, even long ones.
+Similarly, there are several races with really few aid stations, given
+their length.
+
+```{r pre_aid_stations2}
+races |>
+  filter(aid_stations == 0) |>
+  count() |>
+  pull()
+
+races |>
+  filter(aid_stations == 0) |>
+  select(distance) |>
+  summary()
+```
+
+Moreover, there are a few races with a really high number of aid stations.
+
+```{r pre_aid_stations3}
+threshold_values <- seq(0, 1000, 25)
+races |>
+  filter(aid_stations > threshold_values[1]) |>
+  count(aid_stations_bin = cut(aid_stations,
+                               breaks = c(threshold_values, Inf),
+                               include.lowest = FALSE,
+                               dig.lab = 5))
+
+races |>
+  filter(!is.na(distance)) |>
+  mutate("km_per_aid" = distance / aid_stations,
+         "aid_per_km" = aid_stations / distance) |>
+  select(race_id, distance, aid_stations, km_per_aid, aid_per_km) |>
+  arrange(desc(aid_stations)) |>
+  head(15) |>
+  data.frame()
+
+races |>
+  filter(!is.na(aid_stations), !is.na(distance)) |>
+  mutate("km_per_aid" = distance / aid_stations,
+         "aid_per_km" = aid_stations / distance) |>
+  select(km_per_aid, aid_per_km) |>
+  summary()
+```
+
+In general, when doing a trail run, you can expect to find aid stations
+every 5 to 20 km. Potentially, they can be even closer, if the race is
+disputed in a small loop, or they can be farther away if the race is
+more an autonomous adventure.
+Another reason for having a different number of aid stations could be
+the fact that there are different types of aid stations, minor aid stations,
+where you can find only water drink supplies, and major aid stations,
+where you can find also food. Maybe some organizers report only the major
+aid stations and some report both.
+Similarly, there are a lot of races with a really high number of aid stations.
+
+The following graph shows the number of aid stations by distance, zoomed
+to better see the distribution of the data, cutting off the largest outliers.
+Superimposed are the lines representing the hypothetical cases of an aid
+station every 5 km and every 20 km.
+
+```{r pre_aid_stations4}
+x_limit <- 400
+
+races |>
+  ggplot(aes(x = distance, y = aid_stations)) +
+  geom_point(shape = 1, na.rm = TRUE) +
+  geom_segment(aes(x = 0,
+                   y = 0,
+                   xend = x_limit,
+                   yend = x_limit / 5,
+                   linetype = "Aid station every 5 km"),
+               colour = "red",
+               linewidth = 1.3) +
+  geom_segment(aes(x = 0,
+                   y = 0,
+                   xend = x_limit,
+                   yend = x_limit / 20,
+                   linetype = "Aid station every 20 km"),
+               colour = "red",
+               linewidth = 1.3) +
+  xlim(0, x_limit) +
+  ylim(0, 100) +
+  scale_linetype_manual(values = c("Aid station every 5 km" = "dashed",
+                                   "Aid station every 20 km" = "dotted")) +
+  labs(x = "Distance (km)", y = "Aid stations",
+       title = "Aid stations by distance")
+```
+
+You can see that there are quite a lot of races with a number of aid stations
+outside the range of 5 to 20 km. It's likely that a good portion of these
+values are wrong (in particular the ones with 0 aid stations).
+
+We will not spend time to fix these values now, maybe we will come back
+later, if the analysis will show that this variable is important.
+
 ```{r knitr_exit, cache=FALSE}
 knitr::knit_exit()
 ```
-
-## aid_stations
-
-```{r pre_aid_stations}
-sum(is.na(trail$aid_stations))
-
-# plot aid_stations
-hist(trail$aid_stations, breaks=50)
-
-# min and max aid_stations
-min(trail$aid_stations)
-max(trail$aid_stations)
-
-# print trail with min and max aid_stations
-trail[which.min(trail$aid_stations),]
-trail[which.max(trail$aid_stations),]
-
-# count aid_stations == 0
-sum(trail$aid_stations == 0)
-
-# plot aid_stations ~ distance
-plot(trail$distance, trail$aid_stations)
-```
-
 
 ## participants
 
