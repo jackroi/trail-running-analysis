@@ -125,9 +125,9 @@ Dataset columns
 14. **finisher_level**: A numeric value expressing the level of runner skill
   needed to finish the race.
 
-15. **city**: The city where the race takes place.
+15. **city**: The city where the race took place.
 
-16. **nation**: The nation (country) where the race is held.
+16. **nation**: The nation (country) where the race was held.
 
 17. **terrain_type_paths**: The fraction of the race on paths,
   ranging from 0 to 1.
@@ -1282,51 +1282,77 @@ information from the other predictors.
 summary(races$itra_points)
 
 races |>
-  ggplot(aes(x = itra_points)) +
-  geom_bar(na.rm = TRUE) +
+  ggplot(aes(x = as.factor(itra_points))) +
+  geom_bar() +
   labs(x = "ITRA points", y = "Count",
        title = "ITRA points")
 ```
 
-```{r knitr_exit, cache=FALSE}
-knitr::knit_exit()
-```
-
 ## mountain_level
 
+A numeric value expressing the level of difficulty of the race with
+respect to mountains.
+
+(TODO: range in this dataset is 0-12, but can it be different?)
+It goes from 0 to 12, with 0 being the easiest and 12 the hardest.
+
+There are a lot of missing values, but it's not a problem, since we will
+not use this variable in the analysis.
+TODO: likely don't want to use this in the analysis since it's computed
+from the characteristics of the course. And we prefer to extract the
+information from the other predictors.
+
 ```{r pre_mountain_level}
-summary(trail$mountain_level)
+summary(races$mountain_level)
 
-# plot mountain_level
-hist(trail$mountain_level, breaks=10)
-
-# count mountain_level == 0 where mountain_level is not NA
-sum(trail$mountain_level[!is.na(trail$mountain_level)] == 0)
+races |>
+  ggplot(aes(x = as.factor(mountain_level))) +
+  geom_bar() +
+  labs(x = "Mountain level", y = "Count",
+       title = "Mountain level")
 ```
 
 ## finisher_level
 
+A numeric value expressing the level of runner skill needed to finish the race.
+
+There are a lot of missing values, but it's not a problem, since we will
+not use this variable in the analysis.
+TODO: likely don't want to use this in the analysis since it's computed
+from the characteristics of the course. And we prefer to extract the
+information from the other predictors.
+
 ```{r pre_finisher_level}
-summary(trail$mountain_level)
+summary(races$finisher_level)
 
-# plot finisher_level
-hist(trail$finisher_level, breaks = 10)
-
-# count finisher_level == 0 where finisher_level is not NA
-sum(trail$finisher_level[!is.na(trail$finisher_level)] == 0)
+races |>
+  ggplot(aes(x = finisher_level)) +
+  geom_histogram(bins = 30, na.rm = TRUE) +
+  labs(x = "Finisher level", y = "Count",
+       title = "Finisher level")
 ```
-
 
 ## city
 
-```{r pre_city}
-summary(trail$city)
+The city where the race took place.
+
+```{r pre_city1}
+summary(races$city, maxsum = 10)
+```
+
+There are som races with city reported as `???`, we can set them to NA.
+
+```{r pre_city2}
+trail$city <- na_if(trail$city, "???")
+races$city <- na_if(races$city, "???")
 ```
 
 ## nation
 
+The nation (country) where the race was held.
+
 ```{r pre_nation}
-summary(trail$nation)
+summary(races$nation, maxsum = 10)
 ```
 
 ## terrain_type_paths
@@ -1368,6 +1394,10 @@ sum(terrain_types_sum[!is.na(terrain_types_sum)] == 0)
 
 # plot sum of terrain types
 plot(terrain_types_sum)
+```
+
+```{r knitr_exit, cache=FALSE}
+knitr::knit_exit()
 ```
 
 ## elevation_max
