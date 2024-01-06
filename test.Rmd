@@ -20,9 +20,13 @@ TODO:
   is sufficient to later retrieve them.
 - check about races that are relays (such as 2021/71788) and teams (2021/71789)
 - check if races with gain - loss > 8000 (can be legit)
+- explain that where this is missing in latitude, also all the following
+  are missing (up to wind_speed_max)
+- maybe add finisher count, dnf count and true_participants to `trail`
+
 
 ```{r setup, include=FALSE}
-knitr::opts_chunk$set(echo = TRUE, cache=TRUE)
+knitr::opts_chunk$set(echo = TRUE, cache = TRUE)
 ```
 
 # Test
@@ -30,6 +34,7 @@ knitr::opts_chunk$set(echo = TRUE, cache=TRUE)
 ```{r libs, results='hide', message=FALSE, warning=FALSE}
 library(dplyr)
 library(ggplot2)
+library(maps)
 ```
 
 ```{r seed}
@@ -47,9 +52,9 @@ to trail2 ?)
 
 
 ```{r load_dataset, cache=TRUE}
-trail_orig = read.csv("data/dataset.csv",
-                      stringsAsFactors=TRUE,
-                      na.strings=c(""))
+trail_orig <- read.csv("data/dataset.csv",
+                       stringsAsFactors=TRUE,
+                       na.strings=c(""))
 
 # TODO: probably save trail_orig, trail, races_orig, and races, and then
 # use always trail and races, and use *_orig version only if needed.
@@ -1358,282 +1363,864 @@ summary(races$nation, maxsum = 10)
 ## terrain_type_paths
 
 ```{r pre_terrain_type_paths}
-summary(trail$terrain_type_paths)
+summary(races$terrain_type_paths)
 
-# plot terrain_type_paths
-hist(trail$terrain_type_paths, breaks=10)
+# histogram
+races |>
+  ggplot(aes(x = terrain_type_paths)) +
+  geom_histogram(bins = 10, na.rm = TRUE) +
+  labs(x = "Terrain type paths", y = "Count",
+       title = "Terrain type paths")
 ```
 
 ## terrain_type_tracks
 
 ```{r pre_terrain_type_tracks}
-summary(trail$terrain_type_tracks)
+summary(races$terrain_type_tracks)
 
-# plot terrain_type_tracks
-hist(trail$terrain_type_tracks, breaks=10)
+# histogram
+races |>
+  ggplot(aes(x = terrain_type_tracks)) +
+  geom_histogram(bins = 10, na.rm = TRUE) +
+  labs(x = "Terrain type tracks", y = "Count",
+       title = "Terrain type tracks")
 ```
 
 ## terrain_type_roads
 
 ```{r pre_terrain_type_roads}
-summary(trail$terrain_type_roads)
+summary(races$terrain_type_roads)
 
-# plot terrain_type_roads
-hist(trail$terrain_type_roads, breaks=10)
+# histogram
+races |>
+  ggplot(aes(x = terrain_type_roads)) +
+  geom_histogram(bins = 10, na.rm = TRUE) +
+  labs(x = "Terrain type roads", y = "Count",
+       title = "Terrain type roads")
+```
+
+
+```{r pre_trail_type_roads2}
 
 # terrain types sum
-terrain_types_sum = (trail$terrain_type_paths
-                     + trail$terrain_type_tracks
-                     + trail$terrain_type_roads)
+terrain_types_sum <- (races$terrain_type_paths
+                      + races$terrain_type_tracks
+                      + races$terrain_type_roads)
 
 # plot sum of terrain types
 summary(terrain_types_sum)
-
-# count trails with sum of terrain types == 0
-sum(terrain_types_sum[!is.na(terrain_types_sum)] == 0)
-
-# plot sum of terrain types
-plot(terrain_types_sum)
 ```
 
-```{r knitr_exit, cache=FALSE}
-knitr::knit_exit()
+```{r pre_trail_type_roads3}
+
+# count trails with sum of terrain types == 0
+races |>
+  filter(terrain_types_sum == 0) |>
+  count() |>
+  pull()
+
+# count trails with sum of terrain types == 1
+races |>
+  filter(terrain_types_sum == 1) |>
+  count() |>
+  pull()
+
+# histogram of sum of terrain types
+races |>
+  ggplot(aes(x = terrain_types_sum)) +
+  geom_histogram(bins = 10, na.rm = TRUE) +
+  labs(x = "Sum of terrain types", y = "Count",
+       title = "Sum of terrain types")
+
+# boxplot of sum of terrain types
+races |>
+  ggplot(aes(x = terrain_types_sum)) +
+  geom_boxplot(outlier.shape = 1, na.rm = TRUE) +
+  labs(x = "Sum of terrain types",
+       title = "Sum of terrain types") +
+  theme(axis.ticks.y = element_blank(),
+        axis.text.y = element_blank())
+
+# scatterplot of sum of terrain types
+races |>
+  ggplot(aes(x = date, y = terrain_types_sum)) +
+  geom_point(shape = 1, na.rm = TRUE) +
+  labs(x = "Date", y = "Sum of terrain types",
+       title = "Sum of terrain types by date")
+```
+
+Try to rescale the terrain types to have a sum of 1.
+
+TODO: decide what to do
+
+```{r pre_trail_type_roads4}
+# if sum of terrain types is 0 set all to 1/3
+new_terrain_type_paths <- replace(races$terrain_type_paths,
+                                  terrain_types_sum == 0,
+                                  1 / 3)
+new_terrain_type_tracks <- replace(races$terrain_type_tracks,
+                                   terrain_types_sum == 0,
+                                   1 / 3)
+new_terrain_type_roads <- replace(races$terrain_type_roads,
+                                  terrain_types_sum == 0,
+                                  1 / 3)
+
+new_terrain_types_sum <- (new_terrain_type_paths
+                          + new_terrain_type_tracks
+                          + new_terrain_type_roads)
+
+new_terrain_type_paths <- new_terrain_type_paths / new_terrain_types_sum
+new_terrain_type_tracks <- new_terrain_type_tracks / new_terrain_types_sum
+new_terrain_type_roads <- new_terrain_type_roads / new_terrain_types_sum
+
+new_terrain_types_sum <- (new_terrain_type_paths
+                          + new_terrain_type_tracks
+                          + new_terrain_type_roads)
+
+# summary of new terrain types
+summary(new_terrain_type_paths)
+summary(new_terrain_type_tracks)
+summary(new_terrain_type_roads)
+summary(new_terrain_types_sum)
+
+# histograms
+races |>
+  ggplot(aes(x = new_terrain_type_paths)) +
+  geom_histogram(bins = 10, na.rm = TRUE) +
+  labs(x = "Terrain type paths", y = "Count",
+       title = "Terrain type paths")
+
+races |>
+  ggplot(aes(x = new_terrain_type_tracks)) +
+  geom_histogram(bins = 10, na.rm = TRUE) +
+  labs(x = "Terrain type tracks", y = "Count",
+       title = "Terrain type tracks")
+
+races |>
+  ggplot(aes(x = new_terrain_type_roads)) +
+  geom_histogram(bins = 10, na.rm = TRUE) +
+  labs(x = "Terrain type roads", y = "Count",
+       title = "Terrain type roads")
+
+# TODO: eventually modify also trail
 ```
 
 ## elevation_max
 
+The maximum elevation reached during the race in meters.
+
+There are quite a few of missing values.
+
+
 ```{r pre_elevation_max}
-summary(trail$elevation_max)
+summary(races$elevation_max)
 
-# plot elevation_max
-hist(trail$elevation_max, breaks=100)
+# boxplot
+races |>
+  ggplot(aes(x = elevation_max)) +
+  geom_boxplot(outlier.shape = 1, na.rm = TRUE) +
+  labs(x = "Elevation max (m)",
+       title = "Elevation max") +
+  theme(axis.ticks.y = element_blank(),
+        axis.text.y = element_blank())
 
-# print trail with max elevation_max
-trail[which.max(trail$elevation_max),]
+# histogram
+races |>
+  ggplot(aes(x = elevation_max)) +
+  geom_histogram(binwidth = 250, na.rm = TRUE) +
+  labs(x = "Elevation max (m)", y = "Count",
+       title = "Elevation max")
 ```
+
+TODO: are the 0s legit?
 
 ## elevation_min
 
-```{r pre_elevation_min}
-summary(trail$elevation_min)
+The minimum elevation reached during the race in meters.
 
-# plot elevation_min
-hist(trail$elevation_min, breaks=100)
+```{r pre_elevation_min1}
+summary(races$elevation_min)
+```
 
-# print trail with min and max elevation_min
-trail[which.min(trail$elevation_min), ]
-trail[which.max(trail$elevation_min), ]
+There are negative values:
+
+```{r pre_elevation_min2}
+races |>
+  filter(elevation_min < 0) |>
+  arrange(elevation_min) |>
+  select(race_id, distance, elevation_min, elevation_max, name, subname, url) |>
+  head(10) |>
+  data.frame()
+```
+
+The first is for sure incorrect. And also the second is.
+
+```{r pre_elevation_min3}
+trail$elevation_min <- replace(trail$elevation_min,
+                               trail$elevation_min < 450, NA)
+races$elevation_min <- replace(races$elevation_min,
+                               races$elevation_min < 450, NA)
+```
+
+```{r pre_elevation_min4}
+# boxplot
+races |>
+  ggplot(aes(x = elevation_min)) +
+  geom_boxplot(outlier.shape = 1, na.rm = TRUE) +
+  labs(x = "Elevation min (m)",
+       title = "Elevation min") +
+  theme(axis.ticks.y = element_blank(),
+        axis.text.y = element_blank())
+
+# histogram
+races |>
+  ggplot(aes(x = elevation_min)) +
+  geom_histogram(binwidth = 250, na.rm = TRUE) +
+  labs(x = "Elevation min (m)", y = "Count",
+       title = "Elevation min")
 ```
 
 ## elevation_avg
 
-```{r pre_elevation_avg}
-summary(trail$elevation_avg)
+The average elevation during the race in meters.
 
-# plot elevation_avg
-hist(trail$elevation_avg, breaks=100)
+```{r pre_elevation_avg}
+summary(races$elevation_avg)
+
+# boxplot
+races |>
+  ggplot(aes(x = elevation_avg)) +
+  geom_boxplot(outlier.shape = 1, na.rm = TRUE) +
+  labs(x = "Elevation avg (m)",
+       title = "Elevation avg") +
+  theme(axis.ticks.y = element_blank(),
+        axis.text.y = element_blank())
+
+# histogram
+races |>
+  ggplot(aes(x = elevation_avg)) +
+  geom_histogram(binwidth = 250, na.rm = TRUE) +
+  labs(x = "Elevation avg (m)", y = "Count",
+       title = "Elevation avg")
 ```
 
 ## longest_ascent
 
+The longest ascent (uphill) section in meters.
+
 ```{r pre_longest_ascent}
-summary(trail$longest_ascent)
+summary(races$longest_ascent)
 
-# plot longest_ascent
-hist(trail$longest_ascent, breaks=100)
+# boxplot
+races |>
+  ggplot(aes(x = longest_ascent)) +
+  geom_boxplot(outlier.shape = 1, na.rm = TRUE) +
+  labs(x = "Longest ascent (m)",
+       title = "Longest ascent") +
+  theme(axis.ticks.y = element_blank(),
+        axis.text.y = element_blank())
 
-# print trail with max longest_ascent
-trail[which.max(trail$longest_ascent), ]
+# histogram
+races |>
+  ggplot(aes(x = longest_ascent)) +
+  geom_histogram(binwidth = 100, na.rm = TRUE) +
+  labs(x = "Longest ascent (m)", y = "Count",
+       title = "Longest ascent")
 ```
 
 ## longest_descent
 
+The longest descent (downhill) section in meters.
+
 ```{r pre_longest_descent}
-summary(trail$longest_descent)
+summary(races$longest_descent)
 
-# plot longest_descent
-hist(trail$longest_descent, breaks=100)
+# boxplot
+races |>
+  ggplot(aes(x = longest_descent)) +
+  geom_boxplot(outlier.shape = 1, na.rm = TRUE) +
+  labs(x = "Longest descent (m)",
+       title = "Longest descent") +
+  theme(axis.ticks.y = element_blank(),
+        axis.text.y = element_blank())
 
-# print trail with max longest_descent
-trail[which.max(trail$longest_descent), ]
+# histogram
+races |>
+  ggplot(aes(x = longest_descent)) +
+  geom_histogram(binwidth = 100, na.rm = TRUE) +
+  labs(x = "Longest descent (m)", y = "Count",
+       title = "Longest descent")
 ```
 
 ## url
 
+The URL of the race on the ITRA website.
+
 ```{r pre_url}
-summary(trail$url)
+summary(races$url, maxsum = 5)
 ```
 
 ## latitude
 
-TODO: explain that where this is missing, also all the following are missing
-(up to wind_speed_max)
+The latitude coordinates of the race location.
 
 ```{r pre_latitude}
-summary(trail$latitude)
+summary(races$latitude)
 ```
 
 ## longitude
 
-North America, Europe, China are the most represented regions.
-It's likely that some countries are under represented, due to
-how the data was collected.
+```{r map}
+
+
+```
+
+The longitude coordinates of the race location.
+
+
 
 ```{r pre_longitude}
-summary(trail$longitude)
+summary(races$longitude)
+```
+By plotting the races on a map, we can see that most of them are in
+North America, Europe, and China.
+It's possible that some countries are under represented, due to
+how the data was collected, or simply trail running is less popular.
 
-# plot latitude and longitude
-plot(trail$longitude, trail$latitude)
+```{r pre_longitude2}
+# plot races on a map
+world_map <- map_data("world")
+ggplot(world_map, aes(x = long, y = lat)) +
+  geom_polygon(aes(group = group), fill = "lightgray", colour = "white") +
+  geom_point(aes(x = longitude, y = latitude),
+             data = races,
+             shape = 1, na.rm = TRUE) +
+  labs(x = "Longitude", y = "Latitude",
+       title = "Latitude and longitude")
 ```
 
 ## weather_code
 
-```{r pre_weather_code}
-summary(trail$weather_code)
+A numeric code representing the weather conditions
+during the race, following WMO (World Meteorological Organization)
+interpretation codes.
 
-weather_code_factor = as.factor(trail$weather_code)
-summary(weather_code_factor)
+The following table shows the meaning of the codes.
 
-# plot weather_code_factor
-barplot(table(weather_code_factor))
+| Code | Description                                     |
+|------|-------------------------------------------------|
+| 0    | Clear sky                                       |
+| 1, 2, 3 | Mainly clear, partly cloudy, and overcast    |
+| 45, 48 | Fog and depositing rime fog                    |
+| 51, 53, 55 | Drizzle: Light, moderate, and dense intensity|
+| 56, 57 | Freezing Drizzle: Light and dense intensity    |
+| 61, 63, 65 | Rain: Slight, moderate and heavy intensity   |
+| 66, 67 | Freezing Rain: Light and heavy intensity       |
+| 71, 73, 75 | Snow fall: Slight, moderate, and heavy intensity|
+| 77 | Snow grains                                      |
+| 80, 81, 82 | Rain showers: Slight, moderate, and violent  |
+| 85, 86 | Snow showers slight and heavy                  |
+| 95 | Thunderstorm: Slight or moderate               |
+| 96, 99 | Thunderstorm with slight and heavy hail      |
+
+```{r pre_weather_code1}
+summary(races$weather_code)
+```
+
+The `weather_code` is loaded as a numeric variable, but it's actually a factor,
+we need to convert it.
+
+```{r pre_weather_code2}
+trail$weather_code <- as.factor(trail$weather_code)
+races$weather_code <- as.factor(races$weather_code)
+```
+
+There are two possible problems:
+
+* Extreme weather is rare
+* There are a lot of missing values
+
+```{r pre_weather_code3}
+summary(races$weather_code)
+
+# barplot weather_code
+races |>
+  ggplot(aes(x = weather_code)) +
+  geom_bar() +
+  labs(x = "Weather code", y = "Count",
+       title = "Weather code")
 ```
 
 ## temperature_max
 
-```{r pre_temperature_max}
-summary(trail$temperature_max)
+The maximum temperature during the race in Celsius.
 
-# plot temperature_max
-hist(trail$temperature_max, breaks=50)
+```{r pre_temperature_max1}
+summary(races$temperature_max)
 
-# print city, nation, date, temperature_max of trail with min and max temperature_max
-trail[which.min(trail$temperature_max), c("city", "nation", "date", "temperature_max")]
-trail[which.max(trail$temperature_max), c("city", "nation", "date", "temperature_max")]
+# boxplot
+races |>
+  ggplot(aes(x = temperature_max)) +
+  geom_boxplot(outlier.shape = 1, na.rm = TRUE) +
+  labs(x = "Temperature max (C)",
+       title = "Temperature max") +
+  theme(axis.ticks.y = element_blank(),
+        axis.text.y = element_blank())
+
+# histogram
+races |>
+  ggplot(aes(x = temperature_max)) +
+  geom_histogram(binwidth = 1, na.rm = TRUE) +
+  labs(x = "Temperature max (C)", y = "Count",
+       title = "Temperature max")
 ```
+
+The races with largest `temperature_max` are:
+
+```{r pre_temperature_max2}
+races |>
+  arrange(desc(temperature_max)) |>
+  select(race_id, temperature_max, city, nation) |>
+  head(10) |>
+  data.frame()
+```
+
+The races with smallest `temperature_max` are:
+
+```{r pre_temperature_max3}
+races |>
+  arrange(temperature_max) |>
+  select(race_id, temperature_max, city, nation) |>
+  head(10) |>
+  data.frame()
+```
+
+The extreme temperatures seems reasonable considering the race locations.
 
 ## temperature_min
 
-```{r pre_temperature_min}
-summary(trail$temperature_min)
+The minimum temperature during the race in Celsius.
 
-# plot temperature_min
-hist(trail$temperature_min, breaks=50)
+```{r pre_temperature_min1}
+summary(races$temperature_min)
 
-# print city, nation, date, temperature_min of trail with min and max temperature_min
-trail[which.min(trail$temperature_min), c("city", "nation", "date", "temperature_min")]
-trail[which.max(trail$temperature_min), c("city", "nation", "date", "temperature_min")]
+# boxplot
+races |>
+  ggplot(aes(x = temperature_min)) +
+  geom_boxplot(outlier.shape = 1, na.rm = TRUE) +
+  labs(x = "Temperature min (C)",
+       title = "Temperature min") +
+  theme(axis.ticks.y = element_blank(),
+        axis.text.y = element_blank())
+
+# histogram
+races |>
+  ggplot(aes(x = temperature_min)) +
+  geom_histogram(binwidth = 1, na.rm = TRUE) +
+  labs(x = "Temperature min (C)", y = "Count",
+       title = "Temperature min")
 ```
+
+The races with largest `temperature_min` are:
+
+```{r pre_temperature_min2}
+races |>
+  arrange(desc(temperature_min)) |>
+  select(race_id, temperature_min, city, nation) |>
+  head(10) |>
+  data.frame()
+```
+
+The races with smallest `temperature_min` are:
+
+```{r pre_temperature_min3}
+races |>
+  arrange(temperature_min) |>
+  select(race_id, temperature_min, city, nation) |>
+  head(10) |>
+  data.frame()
+```
+
+The extreme temperatures seems reasonable considering the race locations.
 
 ## temperature_mean
 
-```{r pre_temperature_mean}
-summary(trail$temperature_mean)
+The mean (average) temperature during the race in Celsius.
 
-# plot temperature_mean
-hist(trail$temperature_mean, breaks=50)
+```{r pre_temperature_mean1}
+summary(races$temperature_mean)
 
-# print city, nation, date, temperature_mean of trail with min and max temperature_mean
-trail[which.min(trail$temperature_mean), c("city", "nation", "date", "temperature_mean")]
-trail[which.max(trail$temperature_mean), c("city", "nation", "date", "temperature_mean")]
+# boxplot
+races |>
+  ggplot(aes(x = temperature_mean)) +
+  geom_boxplot(outlier.shape = 1, na.rm = TRUE) +
+  labs(x = "Temperature mean (C)",
+       title = "Temperature mean") +
+  theme(axis.ticks.y = element_blank(),
+        axis.text.y = element_blank())
+
+# histogram
+races |>
+  ggplot(aes(x = temperature_mean)) +
+  geom_histogram(binwidth = 1, na.rm = TRUE) +
+  labs(x = "Temperature mean (C)", y = "Count",
+       title = "Temperature mean")
 ```
+
+The races with largest `temperature_mean` are:
+
+```{r pre_temperature_mean2}
+races |>
+  arrange(desc(temperature_mean)) |>
+  select(race_id, temperature_mean, city, nation) |>
+  head(10) |>
+  data.frame()
+```
+
+The races with smallest `temperature_mean` are:
+
+```{r pre_temperature_mean3}
+races |>
+  arrange(temperature_mean) |>
+  select(race_id, temperature_mean, city, nation) |>
+  head(10) |>
+  data.frame()
+```
+
+The extreme temperatures seems reasonable considering the race locations.
 
 ## rain_sum
 
-```{r pre_rain_sum}
-summary(trail$rain_sum)
+The total rainfall during the race in millimeters.
+```{r pre_rain_sum1}
+summary(races$rain_sum)
 
-# plot rain_sum
-hist(trail$rain_sum, breaks=50)
+# boxplot
+races |>
+  ggplot(aes(x = rain_sum)) +
+  geom_boxplot(outlier.shape = 1, na.rm = TRUE) +
+  labs(x = "Rain sum (mm)",
+       title = "Rain sum") +
+  theme(axis.ticks.y = element_blank(),
+        axis.text.y = element_blank())
 
-# print city, nation, date, rain_sum of trail with max rain_sum
-trail[which.max(trail$rain_sum), c("city", "nation", "date", "rain_sum")]
+# histogram
+races |>
+  ggplot(aes(x = rain_sum)) +
+  geom_histogram(binwidth = 5, na.rm = TRUE) +
+  labs(x = "Rain sum (mm)", y = "Count",
+       title = "Rain sum")
+```
+
+The races with largest `rain_sum` are:
+
+```{r pre_rain_sum2}
+races |>
+  arrange(desc(rain_sum)) |>
+  select(race_id, rain_sum, city, nation) |>
+  head(10) |>
+  data.frame()
+```
+
+The races with smallest `rain_sum` are:
+
+```{r pre_rain_sum3}
+races |>
+  arrange(rain_sum) |>
+  select(race_id, rain_sum, city, nation) |>
+  head(10) |>
+  data.frame()
 ```
 
 ## wind_speed_max
 
-```{r pre_wind_speed_max}
-summary(trail$wind_speed_max)
+The maximum wind speed during the race in kilometers per hour.
 
-# plot wind_speed_max
-hist(trail$wind_speed_max, breaks=50)
+```{r pre_wind_speed_max1}
+summary(races$wind_speed_max)
 
-# print city, nation, date, wind_speed_max of trail with max wind_speed_max
-trail[which.max(trail$wind_speed_max), c("city", "nation", "date", "wind_speed_max")]
+# boxplot
+races |>
+  ggplot(aes(x = wind_speed_max)) +
+  geom_boxplot(outlier.shape = 1, na.rm = TRUE) +
+  labs(x = "Wind speed max (km/h)",
+       title = "Wind speed max") +
+  theme(axis.ticks.y = element_blank(),
+        axis.text.y = element_blank())
+
+# histogram
+races |>
+  ggplot(aes(x = wind_speed_max)) +
+  geom_histogram(binwidth = 5, na.rm = TRUE) +
+  labs(x = "Wind speed max (km/h)", y = "Count",
+       title = "Wind speed max")
+```
+
+The races with largest `wind_speed_max` are:
+
+```{r pre_wind_speed_max2}
+races |>
+  arrange(desc(wind_speed_max)) |>
+  select(race_id, wind_speed_max, city, nation) |>
+  head(10) |>
+  data.frame()
+```
+
+The races with smallest `wind_speed_max` are:
+
+```{r pre_wind_speed_max3}
+races |>
+  arrange(wind_speed_max) |>
+  select(race_id, wind_speed_max, city, nation) |>
+  head(10) |>
+  data.frame()
 ```
 
 ## rank
 
+The position of the runner (1,...,n) or "DNF".
+
+Note that in trail running it's generally admissible for 2 or more runners
+to arrive at the same position, when the athletes' intention is clearly evident.
+This explains why there are more 3s than 2s (in the following summary).
+
+
 TODO: explain that where this is missing, also all the following are missing
 
-```{r pre_rank}
-summary(trail$rank)
+```{r pre_rank1}
+summary(trail$rank, maxsum = 10)
+```
 
-# rank_numeric = as.numeric(trail$rank[trail$rank != "DNF"])
-rank_numeric = as.numeric(as.character(trail$rank))
+Rank is interpreted as a factor, but it's actually numeric,
+we need to convert it. (not really)
+
+TODO problem with DNF
+
+Rank is better interpreted as a factor, since it also contains the DNF value.
+But for the purpose of showing the distribution of the ranks, we can
+temporarily convert it to numeric.
+
+```{r pre_rank3}
+rank_numeric <- as.numeric(as.character(trail$rank[!is.na(trail$rank)
+                                                   & trail$rank != "DNF"]))
+```
+
+```{r pre_rank4}
 summary(rank_numeric)
 
-# plot rank
-hist(rank_numeric, breaks = 100)
-
-# plot(rank_numeric ~ seq(1, length(rank_numeric)))
-
-# trail with max rank
-trail[which.max(rank_numeric), c("name", "subname", "url", "rank")]
+# histogram of first 200 positions
+ggplot(mapping = aes(x = rank_numeric)) +
+  xlim(0, 200) +
+  geom_histogram(binwidth = 1, na.rm = TRUE) +
+  labs(x = "Rank", y = "Count",
+       title = "Rank")
 ```
 
 ## runner
 
+The name or identifier of the runner.
+
 ```{r pre_runner}
-summary(trail$runner)
+summary(trail$runner, maxsum = 10)
 ```
 
 ## time
 
-```{r pre_time}
+The time taken by the runner to complete the race in the format H:M:S.
+
+It's a string in the format `H:M:S`. We can convert it to seconds, minutes,
+or hours. Since generally the races are quite long, the finish time is
+in the order of hours, so we prefer keeping the time in hours.
+
+```{r pre_time1}
+summary(trail$time, maxsum = 10)
+
+# convert time to hours
+trail$time <- sapply(as.character(trail$time), hms_to_sec) / 3600
+
 summary(trail$time)
+```
 
-# time to seconds
-# form H:M:S
-time_sec = as.character(trail$time)
-time_sec = sapply(time_sec, hms_to_sec)
-
-# time to minutes
-time_min = time_sec / 60
-
-# time to hours
-time_hour = time_min / 60
-
-# summary
-summary(time_sec)
-summary(time_min)
-summary(time_hour)
-
+```{r pre_time2}
 # boxplot
-boxplot(time_hour)
+trail |>
+  # filter(!is.na(rank), !is.na(time), rank != "DNF") |>
+  ggplot(aes(x = time)) +
+  geom_boxplot(outlier.shape = 1, na.rm = TRUE) +
+  labs(x = "Time (h)",
+       title = "Time") +
+  theme(axis.ticks.y = element_blank(),
+        axis.text.y = element_blank())
 
-# plot time
-hist(time_sec, breaks = 100)
-hist(time_min, breaks = 100)
-hist(time_hour, breaks = 100)
+# histogram
+trail |>
+  # filter(!is.na(rank), !is.na(time), rank != "DNF") |>
+  ggplot(aes(x = time)) +
+  geom_histogram(binwidth = 0.5, na.rm = TRUE) +
+  labs(x = "Time (h)", y = "Count",
+       title = "Time")
+```
 
-# print trail with min and max time for rank == 1
-trail[trail$rank == 1,][which.min(time_sec[trail$rank == 1]), c("distance", "elevation_gain", "time")]
-trail[trail$rank == 1,][which.max(time_sec[trail$rank == 1]), c("distance", "elevation_gain", "time")]
+There are finish times of 0, which must be wrong.
+
+```{r pre_time3}
+# count time == 0
+trail |>
+  filter(time == 0) |>
+  count() |>
+  pull()
+```
+
+Here it is a list of races with finish times of 0.
+
+```{r pre_time4}
+trail |>
+  group_by(race_id) |>
+  mutate(finishers_count = sum(!is.na(time))) |>
+  filter(time == 0) |>
+  count(race_id, finishers_count, name = "null_time_count") |>
+  data.frame()
+```
+
+Most of them have a small number of finish times equal to 0, but there are
+also some where all the runners have a null finish time.
+
+We can proceed to set these values to NA. We may also want to set
+the runners as DNF, but it's not clear if this is the right thing to do.
+
+```{r pre_time5}
+trail$time <- replace(trail$time, trail$time == 0, NA)
+```
+
+To better understand the distribution of the finish times, we can compute
+a table with the number of finishers in each time bin.
+
+```{r pre_time6}
+threshold_values <- seq(0, 500, 50)
+trail |>
+  filter(!is.na(time)) |>
+  filter(time > threshold_values[1]) |>
+  count(time_bin = cut(time,
+                       breaks = c(threshold_values, Inf),
+                       include.lowest = TRUE,
+                       dig.lab = 5))
+```
+
+There are just a few of very large finish times, but they are all
+associated with really long races.
+
+```{r pre_time7}
+trail |>
+  arrange(desc(time)) |>
+  select(race_id, distance, time, name, subname) |>
+  head(15) |>
+  data.frame()
+```
+
+We can also see a list of the smallest finish times. Nothing strange here.
+
+```{r pre_time8}
+trail |>
+  arrange(time) |>
+  select(race_id, distance, time, name, subname) |>
+  head(10) |>
+  data.frame()
+```
+
+The following table shows the summary of the average, median, win, and last
+time.
+
+```{r pre_time9}
+# summary of the average, median, win, and last time
+trail |>
+  filter(!is.na(rank), !is.na(time), rank != "DNF") |>
+  summarise(avg_time = mean(time, na.rm = TRUE),
+            median_time = median(time, na.rm = TRUE),
+            win_time = min(time, na.rm = TRUE),
+            last_time = max(time, na.rm = TRUE),
+            .by = race_id) |>
+  select(avg_time, median_time, win_time, last_time) |>
+  summary()
 ```
 
 ## age
 
-Probably drop unreasonable values.
-```{r pre_age}
+The age of the runner.
+
+```{r pre_age1}
 summary(trail$age)
+```
+
+There are runners with age 0 or negative, which is not possible.
+
+```{r pre_age2}
+# count age <= 0
+trail |>
+  filter(!is.na(age), age <= 0) |>
+  count() |>
+  pull()
+```
+
+So we can immediately set these values to NA.
+
+```{r pre_age3}
+trail$age <- replace(trail$age, trail$age <= 0, NA)
+```
+
+TODO:
+Moreover we can immediately set to NA also the runners with age > 120,
+since it's unlikely that they are correct.
+
+```{r pre_age4}
+# boxplot
+trail |>
+  filter(!is.na(age)) |>
+  ggplot(aes(x = age)) +
+  geom_boxplot(outlier.shape = 1, na.rm = TRUE) +
+  labs(x = "Age",
+       title = "Age") +
+  theme(axis.ticks.y = element_blank(),
+        axis.text.y = element_blank())
+
+# histogram
+trail |>
+  filter(!is.na(age)) |>
+  ggplot(aes(x = age)) +
+  geom_histogram(binwidth = 1, na.rm = TRUE) +
+  labs(x = "Age", y = "Count",
+       title = "Age")
+```
+
+We can also compute a table with the number of finishers in each age bin.
+
+```{r pre_age5}
+threshold_values <- seq(0, 120, 5)
+trail |>
+  filter(!is.na(age)) |>
+  count(age_bin = cut(age,
+                      breaks = c(threshold_values, Inf),
+                      include.lowest = TRUE,
+                      dig.lab = 5))
+
+# count distance > 10 by age for runners with age [1, 10]
+trail |>
+  filter(!is.na(age), age >= 1, age <= 10) |>
+  count(distance > 10)
+
+trail |>
+  filter(!is.na(age), age >= 90, age <= 120) |>
+  ggplot(aes(x = age, y = distance)) +
+  geom_point(shape = 1, na.rm = TRUE) +
+  labs(x = "Age", y = "Distance (km)",
+       title = "Distance by age")
 
 # count age <= 0
-sum(trail$age[!is.na(trail$age)] <= 0)
-sum(trail$age[!is.na(trail$age)] == 0)
-sum(trail$age[!is.na(trail$age)] <= 4)
-sum(trail$age[!is.na(trail$age)] <= 10)
-sum(trail$age[!is.na(trail$age)] >= 100)
-sum(trail$age[!is.na(trail$age)] >= 150)
+# sum(trail$age[!is.na(trail$age)] <= 0)
+# sum(trail$age[!is.na(trail$age)] == 0)
+# sum(trail$age[!is.na(trail$age)] <= 4)
+# sum(trail$age[!is.na(trail$age)] <= 10)
+# sum(trail$age[!is.na(trail$age)] >= 100)
+# sum(trail$age[!is.na(trail$age)] >= 150)
 
 trail$age[trail$age >= 100 & !is.na(trail$age)]
 trail[trail$age >= 100 & !is.na(trail$age), c("age", "distance", "elevation_gain", "time") ]
@@ -1644,13 +2231,6 @@ age = trail$age
 age[age <= 0] <- NA
 age[age >= 150] <- NA
 
-# boxplot
-boxplot(age)
-
-# plot age
-hist(trail$age, breaks = 50)
-hist(age, breaks = 50)
-
 # print trail with min and max age
 trail[which.min(trail$age), ]
 trail[which.max(trail$age), ]
@@ -1658,21 +2238,32 @@ trail[which.max(trail$age), ]
 
 ## gender
 
+The gender of the runner (M/F).
+
 ```{r pre_gender}
 summary(trail$gender)
 
-gender = trail$gender
-gender[gender == ""] <- NA
-gender <- droplevels(gender)
-
-# plot gender
-barplot(table(trail$gender))
-barplot(table(gender))
+# barplot
+trail |>
+  ggplot(aes(x = gender)) +
+  geom_bar() +
+  scale_y_continuous(labels = scales::comma) +
+  labs(x = "Gender", y = "Count",
+       title = "Gender")
 ```
-
 
 ## nationality
 
+The 3-letter abbreviation of the nationality of the runner.
+
 ```{r pre_nationality}
-summary(trail$nationality)
+summary(trail$nationality, maxsum = 10)
+
+length(unique(trail$nationality))
+```
+
+## how many rows without missing values
+
+```{r knitr_exit, cache=FALSE}
+knitr::knit_exit()
 ```
