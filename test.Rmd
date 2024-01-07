@@ -1453,29 +1453,58 @@ Try to rescale the terrain types to have a sum of 1.
 
 TODO: decide what to do
 
+```{r pre_trail_type_fun}
+normalize_terrain_types <- function(terrain_type_paths,
+                                    terrain_type_tracks,
+                                    terrain_type_roads) {
+  # compute sum of terrain types
+  terrain_types_sum <- (terrain_type_paths
+                        + terrain_type_tracks
+                        + terrain_type_roads)
+
+  # if sum of terrain types is 0 set all to 1/3
+  terrain_type_paths <- replace(terrain_type_paths,
+                                terrain_types_sum == 0,
+                                1 / 3)
+  terrain_type_tracks <- replace(terrain_type_tracks,
+                                 terrain_types_sum == 0,
+                                 1 / 3)
+  terrain_type_roads <- replace(terrain_type_roads,
+                                terrain_types_sum == 0,
+                                1 / 3)
+
+  # update terrain types sum
+  terrain_types_sum <- (terrain_type_paths
+                        + terrain_type_tracks
+                        + terrain_type_roads)
+
+  # normalize terrain types
+  terrain_type_paths <- terrain_type_paths / terrain_types_sum
+  terrain_type_tracks <- terrain_type_tracks / terrain_types_sum
+  terrain_type_roads <- terrain_type_roads / terrain_types_sum
+
+  terrain_types_sum <- (terrain_type_paths
+                        + terrain_type_tracks
+                        + terrain_type_roads)
+
+  return(list(terrain_type_paths = terrain_type_paths,
+              terrain_type_tracks = terrain_type_tracks,
+              terrain_type_roads = terrain_type_roads,
+              terrain_types_sum = terrain_types_sum))
+}
+```
+
 ```{r pre_trail_type_roads4}
-# if sum of terrain types is 0 set all to 1/3
-new_terrain_type_paths <- replace(races$terrain_type_paths,
-                                  terrain_types_sum == 0,
-                                  1 / 3)
-new_terrain_type_tracks <- replace(races$terrain_type_tracks,
-                                   terrain_types_sum == 0,
-                                   1 / 3)
-new_terrain_type_roads <- replace(races$terrain_type_roads,
-                                  terrain_types_sum == 0,
-                                  1 / 3)
+# normalize terrain types
+new_terrain_types <- normalize_terrain_types(races$terrain_type_paths,
+                                             races$terrain_type_tracks,
+                                             races$terrain_type_roads)
 
-new_terrain_types_sum <- (new_terrain_type_paths
-                          + new_terrain_type_tracks
-                          + new_terrain_type_roads)
-
-new_terrain_type_paths <- new_terrain_type_paths / new_terrain_types_sum
-new_terrain_type_tracks <- new_terrain_type_tracks / new_terrain_types_sum
-new_terrain_type_roads <- new_terrain_type_roads / new_terrain_types_sum
-
-new_terrain_types_sum <- (new_terrain_type_paths
-                          + new_terrain_type_tracks
-                          + new_terrain_type_roads)
+# new terrain types
+new_terrain_type_paths <- new_terrain_types$terrain_type_paths
+new_terrain_type_tracks <- new_terrain_types$terrain_type_tracks
+new_terrain_type_roads <- new_terrain_types$terrain_type_roads
+new_terrain_types_sum <- new_terrain_types$terrain_types_sum
 
 # summary of new terrain types
 summary(new_terrain_type_paths)
@@ -1503,6 +1532,27 @@ races |>
        title = "Terrain type roads")
 
 # TODO: eventually modify also trail
+```
+
+Update the terrain types in the dataset.
+
+```{r pre_trail_type_roads5}
+# update terrain types in races dataset
+races$terrain_type_paths <- new_terrain_type_paths
+races$terrain_type_tracks <- new_terrain_type_tracks
+races$terrain_type_roads <- new_terrain_type_roads
+
+# update terrain types in trail dataset
+# normalize terrain types
+trail_new_terrain_types <- normalize_terrain_types(trail$terrain_type_paths,
+                                                   trail$terrain_type_tracks,
+                                                   trail$terrain_type_roads)
+trail$terrain_type_paths <- trail_new_terrain_types$terrain_type_paths
+trail$terrain_type_tracks <- trail_new_terrain_types$terrain_type_tracks
+trail$terrain_type_roads <- trail_new_terrain_types$terrain_type_roads
+
+# plot sum of terrain types
+summary(trail_new_terrain_types$terrain_types_sum)
 ```
 
 ## elevation_max
@@ -2167,11 +2217,48 @@ So we can immediately set these values to NA.
 trail$age <- replace(trail$age, trail$age <= 0, NA)
 ```
 
-TODO:
-Moreover we can immediately set to NA also the runners with age > 120,
-since it's unlikely that they are correct.
+Here it is a table showing the distribution of the ages.
 
 ```{r pre_age4}
+threshold_values <- seq(0, 120, 5)
+trail |>
+  filter(!is.na(age)) |>
+  count(age_bin = cut(age,
+                      breaks = c(threshold_values, Inf),
+                      include.lowest = TRUE,
+                      dig.lab = 5))
+```
+
+We can probably safely set to NA also the runners with age >= 100,
+since it's unlikely that they are correct, in particular considering
+the length of the races.
+Likely also other ages are wrong, but we will not spend time to fix them now,
+maybe we will come back later, if this variable will influence the analysis.
+
+```{r pre_age5}
+trail$age <- replace(trail$age, trail$age >= 100, NA)
+```
+
+Moreover, there are several runners younger than 10, who have run
+races longer than 10 km.
+
+```{r pre_age6}
+# count runners with age <= 10 and distance > 10
+trail |>
+  filter(age <= 10) |>
+  count(distance > 10)
+```
+
+This is possible, but it's unlikely and becomes more and more unlikely as
+the distance increases. So we can set them to NA.
+
+```{r pre_age7}
+trail$age <- replace(trail$age, trail$age <= 10 & trail$distance > 10, NA)
+```
+
+Once the ages are cleaned, we can plot the distribution.
+
+```{r pre_age8}
 # boxplot
 trail |>
   filter(!is.na(age)) |>
@@ -2189,51 +2276,6 @@ trail |>
   geom_histogram(binwidth = 1, na.rm = TRUE) +
   labs(x = "Age", y = "Count",
        title = "Age")
-```
-
-We can also compute a table with the number of finishers in each age bin.
-
-```{r pre_age5}
-threshold_values <- seq(0, 120, 5)
-trail |>
-  filter(!is.na(age)) |>
-  count(age_bin = cut(age,
-                      breaks = c(threshold_values, Inf),
-                      include.lowest = TRUE,
-                      dig.lab = 5))
-
-# count distance > 10 by age for runners with age [1, 10]
-trail |>
-  filter(!is.na(age), age >= 1, age <= 10) |>
-  count(distance > 10)
-
-trail |>
-  filter(!is.na(age), age >= 90, age <= 120) |>
-  ggplot(aes(x = age, y = distance)) +
-  geom_point(shape = 1, na.rm = TRUE) +
-  labs(x = "Age", y = "Distance (km)",
-       title = "Distance by age")
-
-# count age <= 0
-# sum(trail$age[!is.na(trail$age)] <= 0)
-# sum(trail$age[!is.na(trail$age)] == 0)
-# sum(trail$age[!is.na(trail$age)] <= 4)
-# sum(trail$age[!is.na(trail$age)] <= 10)
-# sum(trail$age[!is.na(trail$age)] >= 100)
-# sum(trail$age[!is.na(trail$age)] >= 150)
-
-trail$age[trail$age >= 100 & !is.na(trail$age)]
-trail[trail$age >= 100 & !is.na(trail$age), c("age", "distance", "elevation_gain", "time") ]
-
-plot(trail$age[trail$age >= 100])
-
-age = trail$age
-age[age <= 0] <- NA
-age[age >= 150] <- NA
-
-# print trail with min and max age
-trail[which.min(trail$age), ]
-trail[which.max(trail$age), ]
 ```
 
 ## gender
@@ -2263,6 +2305,104 @@ length(unique(trail$nationality))
 ```
 
 ## how many rows without missing values
+
+```{r pre_complete_rows}
+trail |>
+  select(distance, elevation_gain, elevation_loss, terrain_type_paths,
+         terrain_type_tracks, terrain_type_roads,
+         time, age, gender, nationality) |>
+  na.omit() |>
+  count() |>
+  pull()
+
+trail |>
+  select(distance, elevation_gain, elevation_loss, terrain_type_paths,
+         terrain_type_tracks, terrain_type_roads, elevation_max, elevation_min,
+         elevation_avg, longest_ascent, longest_descent,
+         time, age, gender, nationality) |>
+  na.omit() |>
+  count() |>
+  pull()
+
+trail |>
+  select(distance, elevation_gain, elevation_loss, terrain_type_paths,
+         terrain_type_tracks, terrain_type_roads, elevation_max, elevation_min,
+         elevation_avg, longest_ascent, longest_descent, temperature_max,
+         weather_code, temperature_max, temperature_min, temperature_mean,
+         rain_sum, wind_speed_max,
+         time, age, gender, nationality) |>
+  na.omit() |>
+  count() |>
+  pull()
+
+races |>
+  select(distance, elevation_gain, elevation_loss, terrain_type_paths,
+         terrain_type_tracks, terrain_type_roads) |>
+  na.omit() |>
+  count() |>
+  pull()
+
+races |>
+  select(distance, elevation_gain, elevation_loss, terrain_type_paths,
+         terrain_type_tracks, terrain_type_roads, elevation_max, elevation_min,
+         elevation_avg, longest_ascent, longest_descent) |>
+  na.omit() |>
+  count() |>
+  pull()
+
+races |>
+  select(distance, elevation_gain, elevation_loss, terrain_type_paths,
+         terrain_type_tracks, terrain_type_roads, elevation_max, elevation_min,
+         elevation_avg, longest_ascent, longest_descent, temperature_max,
+         weather_code, temperature_max, temperature_min, temperature_mean,
+         rain_sum, wind_speed_max) |>
+  na.omit() |>
+  count() |>
+  pull()
+
+names(trail)
+```
+
+
+## save data
+
+TODO
+
+## analysis
+
+```{r drop_na}
+trail_ <- trail |>
+  select(distance, elevation_gain, elevation_loss, terrain_type_paths,
+         terrain_type_tracks, terrain_type_roads,
+         time, age, gender, nationality) |>
+  na.omit()
+```
+
+```{r analysis}
+mod <- lm(time ~ distance, data = trail_)
+summary(mod)
+```
+
+```{r analysis1}
+# plot
+trail_ |>
+  ggplot(aes(x = distance, y = time)) +
+  geom_point(shape = 1) +
+  geom_smooth(method = "lm", se = FALSE) +
+  labs(x = "Distance (km)", y = "Time (h)",
+       title = "Time vs distance")
+
+# plot residuals
+trail_ |>
+  ggplot(aes(x = distance, y = resid(mod))) +
+  geom_point(shape = 1) +
+  geom_smooth(method = "loess", se = FALSE) +
+  labs(x = "Distance (km)", y = "Residuals",
+       title = "Residuals vs distance")
+```
+
+```{r analysis2}
+```
 
 ```{r knitr_exit, cache=FALSE}
 knitr::knit_exit()
