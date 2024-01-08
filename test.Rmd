@@ -35,6 +35,8 @@ knitr::opts_chunk$set(echo = TRUE, cache = TRUE)
 library(dplyr)
 library(ggplot2)
 library(maps)
+
+library(car)
 ```
 
 ```{r seed}
@@ -2366,7 +2368,26 @@ names(trail)
 
 ## save data
 
-TODO
+
+```{r save_data}
+# save data to csv
+write.csv(trail,
+          "data/trail-clean.csv",
+          quote = TRUE,
+          na = "",
+          row.names = FALSE)
+write.csv(races,
+          "data/races-clean.csv",
+          quote = TRUE,
+          na = "",
+          row.names = FALSE)
+```
+
+
+```{r knitr_exit, cache=FALSE}
+knitr::knit_exit()
+```
+
 
 ## analysis
 
@@ -2383,27 +2404,89 @@ mod <- lm(time ~ distance, data = trail_)
 summary(mod)
 ```
 
-```{r analysis1}
-# plot
-trail_ |>
-  ggplot(aes(x = distance, y = time)) +
-  geom_point(shape = 1) +
-  geom_smooth(method = "lm", se = FALSE) +
-  labs(x = "Distance (km)", y = "Time (h)",
-       title = "Time vs distance")
-
+```{r analysis2}
 # plot residuals
+
+sample_ids <- sample(seq_len(nrow(trail_)), 10000)
+
 trail_ |>
-  ggplot(aes(x = distance, y = resid(mod))) +
+  slice(sample_ids) |>
+  ggplot(aes(x = distance, y = resid(mod)[sample_ids])) +
   geom_point(shape = 1) +
   geom_smooth(method = "loess", se = FALSE) +
   labs(x = "Distance (km)", y = "Residuals",
        title = "Residuals vs distance")
 ```
 
-```{r analysis2}
+```{r analysis1}
+# plot
+trail_ |>
+  sample_frac(0.3) |>
+  ggplot(aes(x = distance, y = time)) +
+  geom_point(shape = 1) +
+  geom_smooth(method = "lm", se = FALSE) +
+  labs(x = "Distance (km)", y = "Time (h)",
+       title = "Time vs distance")
 ```
 
-```{r knitr_exit, cache=FALSE}
-knitr::knit_exit()
+```{r analysis3}
+summary(fitted(mod))
+```
+
+```{r analysis4}
+mod <- lm(log(time) ~ distance, data = trail_)
+summary(mod)
+```
+
+```{r analysis5}
+# plot residuals
+trail_ |>
+  slice(sample_ids) |>
+  ggplot(aes(x = distance, y = resid(mod)[sample_ids])) +
+  geom_point(shape = 1) +
+  geom_smooth(method = "loess", se = FALSE) +
+  labs(x = "Distance (km)", y = "Residuals",
+       title = "Residuals vs distance")
+```
+
+```{r analysis7}
+mod <- lm(log(time) ~ log(distance), data = trail_)
+summary(mod)
+```
+
+```{r analysis8}
+# plot residuals
+trail_ |>
+  slice(sample_ids) |>
+  ggplot(aes(x = distance, y = resid(mod)[sample_ids])) +
+  geom_point(shape = 1) +
+  geom_smooth(method = "loess", se = FALSE) +
+  labs(x = "Distance (km)", y = "Residuals",
+       title = "Residuals vs distance")
+```
+
+
+```{r analysis9}
+mod <- lm(log(time) ~ log(distance) + elevation_gain, data = trail_)
+summary(mod)
+```
+
+```{r analysis10}
+# plot residuals
+trail_ |>
+  slice(sample_ids) |>
+  ggplot(aes(x = distance, y = resid(mod)[sample_ids])) +
+  geom_point(shape = 1) +
+  geom_smooth(method = "loess", se = FALSE) +
+  labs(x = "Distance (km)", y = "Residuals",
+       title = "Residuals vs distance")
+```
+
+```{r analysis11}
+residualPlots(mod)
+```
+
+
+```{r analysis12}
+plot(mod)
 ```
