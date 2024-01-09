@@ -34,7 +34,7 @@ set.seed(123)
 ```
 
 ## Load data
-TODO FIX DISTANCE, and maybe other thing, probably due to presence of commas in the names of the races
+
 ```{r load_data, cache.lazy = FALSE}
 trail_clean <- read.csv("data/trail-clean.csv",
                         stringsAsFactors = FALSE,
@@ -46,6 +46,7 @@ trail_clean <- read.csv("data/trail-clean.csv",
 trail_clean$date <- as.Date(trail_clean$date, "%Y/%m/%d")
 trail_clean$weather_code <- as.factor(trail_clean$weather_code)
 trail_clean$gender <- as.factor(trail_clean$gender)
+trail_clean$weather_code <- as.factor(trail_clean$weather_code)
 ```
 
 ```{r summary}
@@ -61,16 +62,56 @@ sapply(trail_clean, class)
 TODO: eventually drop multi stage races
 TODO: train / test split
 
+First of all since we are intersted in modeling the finishing time for
+classic races, that is solo races, disputed in a single stage.
+This dataset contains also team / releay races, where is not clear
+how the times are reported, and also contains multi-stage races.
+Finally there are also "last-man-standing" races, where the pace and
+the distance are not 
+These are particularly different from classic races.
+Moreover the dataset doesn't contains this type of information,
+but checking some extreme races I individued some of these particular
+races. We can drop them.
+
+
+TODO: 
+Relays: 2021/71788, 2021/71789
+Multi-stage: 2014/8106, 2017/29209
+Last man standing: 2022/78956
+
+```{r drop_exotic_races}
+races_to_drop <- c("2021/71788", "2021/71789", "2014/8106", "2017/29209", 
+                   "2022/78956")
+trail <- trail_clean |>
+  filter(!(race_id %in% races_to_drop))
+```
+
 
 Keep only variables of interest, and drop rows with missing values.
 
 ```{r data_cleaning}
 # select useful columns
 # drop rows with missing values
-trail <- trail_clean |>
+#trail <- trail |>
+#  select(distance, elevation_gain, elevation_loss, terrain_type_paths,
+#         terrain_type_tracks, terrain_type_roads,
+#         age, gender, nationality, time) |>
+#  na.omit()
+
+#trail <- trail |>
+#  select(distance, elevation_gain, elevation_loss, terrain_type_paths,
+#         terrain_type_tracks, terrain_type_roads, elevation_max, elevation_min,
+#         elevation_avg, longest_ascent, longest_descent,
+#         time, age, gender, nationality) |>
+#  na.omit()
+
+trail <- trail |>
   select(distance, elevation_gain, elevation_loss, terrain_type_paths,
-         terrain_type_tracks, terrain_type_roads,
-         age, gender, nationality, time) |>
+         terrain_type_tracks, terrain_type_roads, elevation_max, elevation_min,
+         elevation_avg, longest_ascent, longest_descent, temperature_max,
+         weather_code, temperature_max, temperature_min, temperature_mean,
+         rain_sum, wind_speed_max,
+         time, age, gender, nationality) |>
   na.omit()
 ```
 
@@ -80,7 +121,7 @@ dim(trail)
 
 # work on a fraction of the data
 trail <- trail |>
-  sample_frac(0.003)
+  sample_frac(0.008)
 
 # new dataset size
 dim(trail)
@@ -91,7 +132,8 @@ dim(trail)
 ```{r data_visualization, fig.width=12, fig.height=12}
 ggpairs(trail,
         aes(color = gender, alpha = 0.5),
-        columns = c(1:8, 10),
+#        columns = c(1:8, 10),
+        columns = c(1:14),
         lower = list(combo = wrap(ggally_facethist, bins = 30)),
         upper = list(continuous = wrap(ggally_cor, stars = FALSE)))
 ```
@@ -112,10 +154,9 @@ ggResidualPlots <- function(model) {
   df <- augment(model)
 
   # Identify continuous and discrete predictors
-  predictors <- setdiff(names(df),
-                        c(".fitted", ".resid", ".std.resid", ".se.fit",
-                          ".hat", ".sigma", ".cooksd",
-                          deparse(formula(model)[[2]])))
+  all_terms <- attr(terms(model), "term.labels")
+  predictors <- all_terms[attr(terms(model), "order") == 1]
+
   continuous_predictors <- predictors[sapply(df[predictors],
                                              \(x) !is.factor(x))]
   # discrete_predictors <- setdiff(predictors, continuous_predictors)
@@ -198,24 +239,7 @@ TODO: (
 )
 
 ```{r analysis000a}
-trail |>
-  mutate(terrain_type = case_when(terrain_type_roads >= 0.75 ~ "road",
-                                  terrain_type_paths >= 0.75 ~ "path",
-                                  terrain_type_tracks >= 0.75 ~ "track",
-                                  .default = "mixed")) |>
-  ggplot(aes(x = terrain_type, y = log(time, 10))) +
-  geom_boxplot() +
-  labs(x = "Terrain type", y = "Time (log-hours)")
 
-trail |>
-  mutate(terrain_type = case_when(terrain_type_roads >= 0.75 ~ "road",
-                                  terrain_type_paths >= 0.75 ~ "path",
-                                  terrain_type_tracks >= 0.75 ~ "track",
-                                  .default = "mixed")) |>
-  ggplot(aes(x = distance, y = log(time, 10), colour = as.factor(terrain_type))) +
-  geom_point() +
-  geom_smooth(method = "loess") +
-  labs(x = "Distance (km)", y = "Time (log-hours)")
 ```
 
 ```{r analysis0}
@@ -230,23 +254,12 @@ trail <- trail |>
   select(-elevation_loss, -terrain_type_roads)
 ```
 
-```{r analysis000}
-# time ~ elevation_change
-trail |>
-  mutate(elevation_change_per_km = elevation_change / distance) |>
-  ggplot(aes(x = elevation_change_per_km, y = log(time, 10))) +
-  geom_point() +
-  geom_smooth(method = "lm", se = FALSE) +
-  labs(x = "Elevation change per km (m)", y = "Time (log-hours)")
-```
-
-
 
 ```{r analysis0a}
 ```
 
 ```{r analysis1}
-mod <- lm(log(time) ~ . - nationality - distance + log(distance) + distance * age, data = trail)
+mod <- lm(log(time) ~ distance, data = trail)
 summary(mod)
 ```
 
@@ -258,24 +271,11 @@ The experience
 ```{r analysis1a}
 ```
 
-```{r analysis1b, dependson='analysis1'}
-# powerTransform(time ~ 1, data = trail)
-# powerTransform(time ~ distance, data = trail)
-# powerTransform(time ~ distance + elevation_gain, data = trail)
-# powerTransform(mod)
-```
-
-```{r analysis1c, dependson='analysis1'}
-vif(mod, type = "predictor")
-```
 
 ```{r analysis1d}
 ```
 
-```{r analysis2, dependson='analysis1'}
-residualPlots(mod)
-plot(mod)
-```
+
 
 ```{r analysis3, fig.width=12, fig.height=20, warning=FALSE, message=FALSE, dependson='analysis1'}
 ggResidualPlots(mod)
@@ -286,13 +286,163 @@ gg_qqplot(mod)
 ```
 
 ```{r analysis5}
-ggplot(trail, aes(x = log(distance), y = log(time), colour = gender)) +
-  geom_point() +
-  geom_smooth(method = "lm", se = FALSE) +
-  labs(x = "Distance (km)", y = "Time (min)")
+mod2 <- lm(sqrt(time) ~ distance, data = trail)
+summary(mod2)
+ggResidualPlots(mod2)
+gg_qqplot(mod2)
 ```
 
+TODO: fix poly(distance, 2) in ggResidualPlots
 
 ```{r analysis6}
-
+mod3 <- lm(log(time) ~ distance + I(distance^2), data = trail)
+residualPlots(mod3)
+summary(mod3)
+ggResidualPlots(mod3)
+gg_qqplot(mod3)
 ```
+
+```{r analysis7}
+mod4 <- lm(sqrt(time) ~ I(distance^2), data = trail)
+summary(mod4)
+ggResidualPlots(mod4)
+gg_qqplot(mod4)
+```
+
+
+```{r analysis8}
+mod5 <- lm(log(time) ~ log(distance), data = trail)
+summary(mod5)
+ggResidualPlots(mod5)
+gg_qqplot(mod5)
+```
+
+```{r analysis9}
+mod6 <- lm(log(time) ~ log(distance) + elevation_gain, data = trail)
+summary(mod6)
+ggResidualPlots(mod6)
+gg_qqplot(mod6)
+```
+
+```{r analysis10}
+mod7 <- lm(log(time) ~ log(distance) + elevation_gain + I(elevation_gain^2), data = trail)
+summary(mod7)
+ggResidualPlots(mod7)
+gg_qqplot(mod7)
+```
+
+
+
+```{r analysis11}
+mod8 <- lm(log(time) ~ log(distance) + elevation_gain + I(elevation_gain^2)
+                       + elevation_change, data = trail)
+summary(mod8)
+ggResidualPlots(mod8)
+gg_qqplot(mod8)
+```
+
+
+```{r analysis12, fig.width=12, fig.height=16}
+mod9 <- lm(log(time) ~ log(distance) + elevation_gain + I(elevation_gain^2)
+                       + elevation_change + age, data = trail)
+summary(mod9)
+ggResidualPlots(mod9)
+gg_qqplot(mod9)
+```
+
+
+```{r analysis13, fig.width=12, fig.height=16}
+mod10 <- lm(log(time) ~ log(distance) + elevation_gain + I(elevation_gain^2)
+                       + elevation_change + age + gender, data = trail)
+summary(mod10)
+ggResidualPlots(mod10)
+gg_qqplot(mod10)
+```
+
+```{r analysis14, fig.width=12, fig.height=16}
+mod11 <- lm(log(time) ~ log(distance) + elevation_gain + I(elevation_gain^2)
+                        + age + gender, data = trail)
+summary(mod11)
+ggResidualPlots(mod11)
+gg_qqplot(mod11)
+```
+
+
+```{r analysis15, fig.width=12, fig.height=16}
+mod12 <- lm(log(time) ~ log(distance) + elevation_gain + I(elevation_gain^2)
+                        + age + gender + terrain_type_tracks
+                        + terrain_type_paths, data = trail)
+summary(mod12)
+ggResidualPlots(mod12)
+gg_qqplot(mod12)
+```
+
+
+```{r analysis16, fig.width=12, fig.height=16}
+mod13 <- lm(log(time) ~ log(distance) + elevation_gain + I(elevation_gain^2)
+                        + age + gender + terrain_type_tracks * distance
+                        + terrain_type_paths * distance, data = trail)
+summary(mod13)
+ggResidualPlots(mod13)
+gg_qqplot(mod13)
+```
+
+```{r analysis17, fig.width=12, fig.height=16}
+mod14 <- lm(log(time) ~ log(distance) + elevation_gain + I(elevation_gain^2)
+                        + age + gender + terrain_type_tracks * log(distance)
+                        + terrain_type_paths * log(distance), data = trail)
+summary(mod14)
+ggResidualPlots(mod14)
+gg_qqplot(mod14)
+```
+
+
+TODO: try to group nationality by continent
+
+
+```{r analysis18, fig.width=12, fig.height=16}
+mod15 <- lm(log(time) ~ log(distance) + elevation_gain + I(elevation_gain^2)
+                        + age + gender + longest_ascent + elevation_avg, 
+            data = trail)
+summary(mod15)
+ggResidualPlots(mod15)
+gg_qqplot(mod15)
+```
+
+
+```{r analysis18, fig.width=12, fig.height=16}
+# good for v2
+mod16 <- lm(log(time) ~ log(distance) + elevation_gain + I(elevation_gain^2)
+                        + age + gender + longest_ascent + elevation_avg
+                        + log(distance):gender, 
+            data = trail)
+summary(mod16)
+ggResidualPlots(mod16)
+gg_qqplot(mod16)
+```
+
+TODO: likely check anyway influent points even if not over 0.5
+
+```{r analysis19, fig.width=12, fig.height=16}
+trail2 <- trail |>
+  mutate(weather_code2 = as.numeric(weather_code)) |>
+  mutate(weather = case_when(
+    weather_code2 <= 3 ~ "good",
+    weather_code2 <= 65 ~ "rain",
+    .default = "bad"
+  )) |>
+  mutate(weather = as.factor(weather))
+
+# good for v2
+mod17 <- lm(log(time) ~ log(distance) + elevation_gain + I(elevation_gain^2)
+                        + age + gender + longest_ascent + elevation_avg
+                        + log(distance):gender + weather_code
+                        + temperature_mean + wind_speed_max, 
+            data = trail2)
+summary(mod17)
+ggResidualPlots(mod17)
+gg_qqplot(mod17)
+```
+
+
+
