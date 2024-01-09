@@ -1,0 +1,345 @@
+---
+title: "Time prediction"
+author: "Giacomo Rosin"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    theme: cosmo
+    toc: true
+    number_sections: false
+    toc_depth: 2
+    # code_folding: show
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, cache = TRUE, cache.lazy = FALSE)
+```
+
+## Libraries
+
+```{r libs, results='hide', message=FALSE, warning=FALSE}
+library(dplyr)
+library(ggplot2)
+library(maps)
+library(GGally)
+library(broom)
+library(patchwork)
+library(qqplotr)
+
+library(car)    # TODO: likeyly not needed (probably needed)
+```
+
+```{r seed}
+set.seed(123)
+```
+
+## Load data
+
+```{r load_data, cache.lazy = FALSE}
+trail_clean <- read.csv("data/trail-clean.csv",
+                        stringsAsFactors = FALSE,
+                        na.strings = c(""))
+```
+
+```{r fix_data}
+# fix data types
+trail_clean$date <- as.Date(trail_clean$date, "%Y/%m/%d")
+trail_clean$weather_code <- as.factor(trail_clean$weather_code)
+trail_clean$gender <- as.factor(trail_clean$gender)
+trail_clean$weather_code <- as.factor(trail_clean$weather_code)
+```
+
+```{r summary}
+summary(trail_clean)
+```
+
+```{r summary2}
+sapply(trail_clean, class)
+```
+
+## Final data cleaning
+
+TODO: eventually drop multi stage races
+TODO: train / test split
+
+First of all since we are intersted in modeling the finishing time for
+classic races, that is solo races, disputed in a single stage.
+This dataset contains also team / releay races, where is not clear
+how the times are reported, and also contains multi-stage races.
+Finally there are also "last-man-standing" races, where the pace and
+the distance are not
+These are particularly different from classic races.
+Moreover the dataset doesn't contains this type of information,
+but checking some extreme races I individued some of these particular
+races. We can drop them.
+
+
+TODO:
+Relays: 2021/71788, 2021/71789
+Multi-stage: 2014/8106, 2017/29209
+Last man standing: 2022/78956
+
+```{r drop_exotic_races}
+races_to_drop <- c("2021/71788", "2021/71789", "2014/8106", "2017/29209",
+                   "2022/78956")
+trail <- trail_clean |>
+  filter(!(race_id %in% races_to_drop))
+```
+
+
+Keep only variables of interest, and drop rows with missing values.
+
+TODO: keep race_id
+
+```{r data_cleaning}
+# select useful columns
+# drop rows with missing values
+#trail <- trail |>
+#  select(distance, elevation_gain, elevation_loss, terrain_type_paths,
+#         terrain_type_tracks, terrain_type_roads,
+#         age, gender, nationality, time) |>
+#  na.omit()
+
+#trail <- trail |>
+#  select(distance, elevation_gain, elevation_loss, terrain_type_paths,
+#         terrain_type_tracks, terrain_type_roads, elevation_max, elevation_min,
+#         elevation_avg, longest_ascent, longest_descent,
+#         time, age, gender, nationality) |>
+#  na.omit()
+
+trail <- trail |>
+  select(distance, elevation_gain, elevation_loss, terrain_type_paths,
+         terrain_type_tracks, terrain_type_roads, elevation_max, elevation_min,
+         elevation_avg, longest_ascent, longest_descent, temperature_max,
+         weather_code, temperature_max, temperature_min, temperature_mean,
+         rain_sum, wind_speed_max,
+         time, age, gender, nationality) |>
+  na.omit()
+```
+
+```{r sample}
+# dataset size
+dim(trail)
+
+# work on a fraction of the data
+trail <- trail |>
+  sample_frac(0.008)
+
+# new dataset size
+dim(trail)
+```
+
+## Data visualization
+
+```{r data_visualization, fig.width=12, fig.height=12}
+# ggpairs(trail,
+#         aes(color = gender, alpha = 0.5),
+# #        columns = c(1:8, 10),
+#         columns = c(1:14),
+#         lower = list(combo = wrap(ggally_facethist, bins = 30)),
+#         upper = list(continuous = wrap(ggally_cor, stars = FALSE)))
+```
+
+
+```{r data_corr, fig.width=12, fig.height=12}
+trail |>
+  select(-gender, -nationality) |>
+  ggcorr(label = TRUE)
+```
+
+
+## Functions
+
+```{r functions}
+ggResidualPlots <- function(model) {
+  # Extract residuals and fitted values
+  df <- augment(model)
+
+  # Identify continuous and discrete predictors
+  all_terms <- attr(terms(model), "term.labels")
+  predictors <- all_terms[attr(terms(model), "order") == 1]
+
+  continuous_predictors <- predictors[sapply(df[predictors],
+                                             \(x) !is.factor(x))]
+  # discrete_predictors <- setdiff(predictors, continuous_predictors)
+
+  # Create residual plots for each predictor
+  plots <- lapply(predictors, function(predictor) {
+    if (predictor %in% continuous_predictors) {
+      ggplot(df, aes(x = .data[[predictor]], y = .resid)) +
+        geom_point() +
+        geom_hline(yintercept = 0, linetype = "dashed") +
+        geom_smooth(method = "loess") +
+        labs(x = predictor, y = "Residuals")
+    } else {
+      ggplot(df, aes(x = .data[[predictor]], y = .resid)) +
+        geom_boxplot() +
+        labs(x = predictor, y = "Residuals")
+    }
+  })
+
+  # Create a residual plot for fitted values
+  fitted_plot <- ggplot(df, aes(x = .fitted, y = .resid)) +
+    geom_point() +
+    geom_hline(yintercept = 0, linetype = "dashed") +
+    geom_smooth(method = "loess", formula = ) +
+    labs(x = "Fitted values", y = "Residuals")
+
+  # Combine all plots
+  combined_plot <- wrap_plots(plots, ncol = 2) / fitted_plot
+
+  # Combine all plots
+  combined_plot <- wrap_plots(plots, ncol = 2) /
+    fitted_plot +
+    plot_layout(heights = c(1, 0.5))
+
+  return(combined_plot)
+}
+
+gg_qqplot <- function(model) {
+  df <- augment(model)
+  ggplot(df, mapping = aes(sample = .std.resid)) +
+    stat_qq_band() +
+    stat_qq_line() +
+    stat_qq_point() +
+    labs(x = "Theoretical quantiles", y = "Standardized residuals")
+}
+```
+
+## Analysis
+
+Before starting the actual analysis, we can add some variables to the dataset
+that might be useful for the modeling.
+And also fix some problems with multicollinearity.
+
+* **Elevation gain** and **elevation loss** are highly correlated. To avoid
+  multicollinearity, I'll drop the elevation loss, and add a new predictor
+  `elevation_change = elevation_gain - elevation_loss`, to capture the
+  information of both variables.
+* The **terrain type** predictors are by construction perfectly multicollinear,
+  so I'll drop one of them.
+
+
+TODO: (
+  could try to transform to categorical variables:
+  mostly_road, mostly_path, mostly_track, mixed
+
+  boxplot not bad
+)
+
+TODO: (
+  maybe try (more interpretable ???)
+  - distance * terrain_type_paths => distance_on_paths
+  - distance * terrain_type_tracks => distance_on_tracks
+
+  Idea: maybe the effect of distance is different on different terrains
+  or equally the effect of terrain is different at different distances
+
+  (e.g. it's easier to run on a road than on a path,
+  but if the path is short, it's not a big deal)
+  (may be a complex interaction for a simple linear model)
+)
+
+
+```{r analysis0}
+trail <- trail |>
+  mutate(elevation_change = elevation_gain - elevation_loss) |>
+  # mutate(terrain_type = case_when(
+  #   terrain_type_roads >= 0.75 ~ "road",
+  #   terrain_type_paths >= 0.75 ~ "path",
+  #   terrain_type_tracks >= 0.75 ~ "track",
+  #   .default = "mixed"
+  # )) |>
+  select(-elevation_loss, -terrain_type_roads)
+```
+
+We want to model the time to finish the race expressed in hours.
+It's a always positive variable, and it's positively skewed.
+
+This might suggest to use a log transformation.
+
+
+### Best subset selection
+
+```{r best_subset_libs}
+library(leaps)
+```
+
+```{r best_subset}
+regfit_full <- regsubsets(time ~ ., data = trail, nvmax = 10, really.big = TRUE)
+reg_summary <- summary(regfit_full)
+reg_summary
+```
+
+```{r best_subset_plot}
+par(mfrow = c(2, 2))
+#######
+## R2
+plot(reg_summary$rsq, xlab = "Number of Variables", ylab = "RSq", type = "l")
+#######
+## adjusted R2
+plot(reg_summary$adjr2,
+  xlab = "Number of Variables", ylab = "Adjusted RSq",
+  type = "l"
+)
+## add a point corresponding to the "best" model
+best.adjr2 <- which.max(reg_summary$adjr2)
+points(best.adjr2, reg_summary$adjr2[best.adjr2], col = "red", cex = 2, pch = 20)
+#######
+## Cp
+plot(reg_summary$cp, xlab = "Number of Variables", ylab = "Cp", type = "l")
+best.cp <- which.min(reg_summary$cp)
+points(best.cp, reg_summary$cp[best.cp], col = "red", cex = 2, pch = 20)
+#######
+## BIC
+plot(reg_summary$bic, xlab = "Number of Variables", ylab = "BIC", type = "l")
+best.bic <- which.min(reg_summary$bic)
+points(best.bic, reg_summary$bic[best.bic], col = "red", cex = 2, pch = 20)
+```
+
+### Stepwise selection
+
+```{r stepwise}
+regfit_bdir <- regsubsets(time ~ ., data = trail, nvmax = 19, method = "seqrep")
+reg_summary <- summary(regfit_bdir)
+reg_summary
+```
+
+```{r stepwise_plot}
+par(mfrow = c(2, 2))
+#######
+## R2
+plot(reg_summary$rsq, xlab = "Number of Variables", ylab = "RSq", type = "l")
+#######
+## adjusted R2
+plot(reg_summary$adjr2,
+  xlab = "Number of Variables", ylab = "Adjusted RSq",
+  type = "l"
+)
+## add a point corresponding to the "best" model
+best.adjr2 <- which.max(reg_summary$adjr2)
+points(best.adjr2, reg_summary$adjr2[best.adjr2], col = "red", cex = 2, pch = 20)
+#######
+## Cp
+plot(reg_summary$cp, xlab = "Number of Variables", ylab = "Cp", type = "l")
+best.cp <- which.min(reg_summary$cp)
+points(best.cp, reg_summary$cp[best.cp], col = "red", cex = 2, pch = 20)
+#######
+## BIC
+plot(reg_summary$bic, xlab = "Number of Variables", ylab = "BIC", type = "l")
+best.bic <- which.min(reg_summary$bic)
+points(best.bic, reg_summary$bic[best.bic], col = "red", cex = 2, pch = 20)
+```
+
+### Stepwise selection (step)
+
+```{r stepwise_step}
+stepmod <- step(lm(time ~ ., data = trail), direction = "both")
+summary(stepmod)
+```
+
+```{r stepwise_step_plot}
+```
+
+
+TODO: nationality grouped by continent

@@ -2300,10 +2300,54 @@ trail |>
 
 The 3-letter abbreviation of the nationality of the runner.
 
-```{r pre_nationality}
+```{r pre_nationality1}
 summary(trail$nationality, maxsum = 10)
+```
 
+There are some nationality codes that are not valid (numbers).
+
+```{r pre_nationality2}
+trail |>
+  mutate(nationality = as.numeric(nationality)) |>
+  filter(is.numeric(nationality)) |>
+  count() |>
+  pull()
+
+trail |>
+  mutate(nationality = as.numeric(nationality)) |>
+  filter(is.numeric(nationality)) |>
+  select(race_id, nationality) |>
+  head(10) |>
+  data.frame()
+```
+
+We can set them to NA.
+
+```{r pre_nationality3}
+trail$nationality <- replace(trail$nationality,
+                             is.numeric(trail$nationality),
+                             NA)
+```
+
+The number of unique nationalitis is:
+
+```{r pre_nationality5}
 length(unique(trail$nationality))
+```
+
+We can see the distribution of the nationalities.
+
+```{r pre_nationality6}
+# barplot
+trail |>
+  count(nationality, sort = TRUE) |>
+  top_n(30) |>
+  ggplot(aes(x = reorder(nationality, n), y = n)) +
+  geom_bar(stat = "identity") +
+  scale_y_continuous(labels = scales::comma) +
+  labs(x = "Nationality", y = "Count",
+       title = "Top 30 Nationalities") +
+  coord_flip()
 ```
 
 ## how many rows without missing values
@@ -2368,9 +2412,8 @@ names(trail)
 
 ## save data
 
-
 ```{r save_data}
-# save data to csv
+# # save data to csv
 write.csv(trail,
           "data/trail-clean.csv",
           quote = TRUE,
