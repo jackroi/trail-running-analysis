@@ -218,6 +218,8 @@ And also fix some problems with multicollinearity.
   information of both variables.
 * The **terrain type** predictors are by construction perfectly multicollinear,
   so I'll drop one of them.
+* The **nationality** variable has many levels. A good idea may be to group
+  them by continent.
 
 
 TODO: (
@@ -240,9 +242,13 @@ TODO: (
   (may be a complex interaction for a simple linear model)
 )
 
-```{r analysis000a}
-
+```{r load_continents}
+nations <- read.csv("data/nations.csv",
+                    stringsAsFactors = TRUE,
+                    na.strings = c(""),
+                    row.names = "nation")
 ```
+
 
 ```{r analysis0}
 trail <- trail |>
@@ -253,7 +259,9 @@ trail <- trail |>
   #   terrain_type_tracks >= 0.75 ~ "track",
   #   .default = "mixed"
   # )) |>
-  select(-elevation_loss, -terrain_type_roads)
+  mutate(runner_continent = nations[nationality, "continent"]) |>
+  select(-elevation_loss, -terrain_type_roads) |>
+  na.omit()
 ```
 
 ```{r analysis0a}

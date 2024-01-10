@@ -2308,14 +2308,14 @@ There are some nationality codes that are not valid (numbers).
 
 ```{r pre_nationality2}
 trail |>
-  mutate(nationality = as.numeric(nationality)) |>
-  filter(is.numeric(nationality)) |>
+  mutate(nationality = as.numeric(as.character(nationality))) |>
+  filter(!is.na(nationality)) |>
   count() |>
   pull()
 
 trail |>
-  mutate(nationality = as.numeric(nationality)) |>
-  filter(is.numeric(nationality)) |>
+  mutate(nationality = as.numeric(as.character(nationality))) |>
+  filter(!is.na(nationality)) |>
   select(race_id, nationality) |>
   head(10) |>
   data.frame()
@@ -2324,16 +2324,28 @@ trail |>
 We can set them to NA.
 
 ```{r pre_nationality3}
-trail$nationality <- replace(trail$nationality,
-                             is.numeric(trail$nationality),
-                             NA)
+trail$nationality <- replace(
+  trail$nationality,
+  !is.na(as.numeric(as.character(trail$nationality))),
+  NA
+)
+
+# uppercase
+trail$nationality <- toupper(trail$nationality)
+
+summary(trail$nationality, maxsum = 10)
 ```
 
-The number of unique nationalitis is:
+The number of unique nationalities is:
 
-```{r pre_nationality5}
+```{r pre_nationality4}
 length(unique(trail$nationality))
 ```
+
+```{r pre_nationality5}
+unique(trail$nationality)
+```
+
 
 We can see the distribution of the nationalities.
 
@@ -2414,16 +2426,16 @@ names(trail)
 
 ```{r save_data}
 # # save data to csv
-write.csv(trail,
-          "data/trail-clean.csv",
-          quote = TRUE,
-          na = "",
-          row.names = FALSE)
-write.csv(races,
-          "data/races-clean.csv",
-          quote = TRUE,
-          na = "",
-          row.names = FALSE)
+# write.csv(trail,
+#           "data/trail-clean.csv",
+#           quote = TRUE,
+#           na = "",
+#           row.names = FALSE)
+# write.csv(races,
+#           "data/races-clean.csv",
+#           quote = TRUE,
+#           na = "",
+#           row.names = FALSE)
 ```
 
 
