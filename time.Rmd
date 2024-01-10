@@ -217,9 +217,15 @@ And also fix some problems with multicollinearity.
   `elevation_change = elevation_gain - elevation_loss`, to capture the
   information of both variables.
 * The **terrain type** predictors are by construction perfectly multicollinear,
-  so I'll drop one of them.
+  so I'll drop one of them. Moreover, I'll create a new categorical version
+  of this variable, with 4 levels: `road`, `path`, `track`, `mixed`.
 * The **nationality** variable has many levels. A good idea may be to group
   them by continent.
+* The **weather code** variable is a categorical variable, but it has many
+  levels, and some of them are very similar or very rare.
+  A good idea may be to group them by weather conditions: `good`, `light_prec`,
+  `moderate_prec`, `heavy_prec`. However I expect that this variable will
+  have some large overlap with the `temperature_*` and `rain_sum` variables.
 
 
 TODO: (
@@ -253,12 +259,20 @@ nations <- read.csv("data/nations.csv",
 ```{r analysis0}
 trail <- trail |>
   mutate(elevation_change = elevation_gain - elevation_loss) |>
-  # mutate(terrain_type = case_when(
-  #   terrain_type_roads >= 0.75 ~ "road",
-  #   terrain_type_paths >= 0.75 ~ "path",
-  #   terrain_type_tracks >= 0.75 ~ "track",
-  #   .default = "mixed"
-  # )) |>
+  mutate(terrain_type = as.factor(case_when(
+    terrain_type_roads >= 0.75 ~ "road",
+    terrain_type_paths >= 0.75 ~ "path",
+    terrain_type_tracks >= 0.75 ~ "track",
+    .default = "mixed"
+  ))) |>
+  mutate(weather = as.factor(case_match(
+    as.character(weather_code),
+    c("0", "1", "2", "3") ~ "good",
+    c("45", "48", "51", "53", "55", "56", "71") ~ "light_prec",
+    c("57", "61", "63", "66", "73") ~ "moderate_prec",
+    c("65", "67", "75", "77", "80", "81",
+      "82", "85", "86", "95", "96", "99") ~ "heavy_prec",
+  ))) |>
   mutate(runner_continent = nations[nationality, "continent"]) |>
   select(-elevation_loss, -terrain_type_roads) |>
   na.omit()
