@@ -741,6 +741,21 @@
       ],
       "Hash": "eb6fc70e561aae41d5911a6726188f71"
     },
+    "glmnetUtils": {
+      "Package": "glmnetUtils",
+      "Version": "1.1.9",
+      "Source": "Repository",
+      "Repository": "RSPM",
+      "Requirements": [
+        "Matrix",
+        "glmnet",
+        "grDevices",
+        "graphics",
+        "parallel",
+        "stats"
+      ],
+      "Hash": "66165824c789439eff327118c90e844d"
+    },
     "glue": {
       "Package": "glue",
       "Version": "1.6.2",
