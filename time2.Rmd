@@ -11,149 +11,113 @@ output:
     # code_folding: show
 ---
 
-```{r setup, include=FALSE}
-knitr::opts_chunk$set(echo = TRUE, cache = TRUE, cache.lazy = FALSE)
+## Introduction
+
+The goal of this analysis is to build a model to predict the finishing time
+of trail running races.
+What are the main factors that influence the finishing time? How much do they
+influence it? How accurate can we be in predicting the finishing time?
+
+```{r setup, include=FALSE, cache=FALSE}
+knitr::opts_chunk$set(echo = TRUE, cache = TRUE, cache.lazy = FALSE,
+                      autodep = TRUE)
+knitr::dep_auto()
 ```
 
 ## Libraries
 
 ```{r libs, results='hide', message=FALSE, warning=FALSE}
 library(dplyr)
+library(tidyr)
 library(ggplot2)
 library(maps)
 library(GGally)
+library(ggrepel)
 library(broom)
 library(patchwork)
 library(qqplotr)
+library(glmnetUtils)
 
+library(mgcv)
 library(car)    # TODO: likeyly not needed (probably needed)
 ```
+
+Fixing the seed for reproducibility.
 
 ```{r seed}
 set.seed(123)
 ```
 
-## Load data
-
-```{r load_data, cache.lazy = FALSE}
-trail_clean <- read.csv("data/trail-clean.csv",
-                        stringsAsFactors = FALSE,
-                        na.strings = c(""))
-```
-
-```{r fix_data}
-# fix data types
-trail_clean$date <- as.Date(trail_clean$date, "%Y/%m/%d")
-trail_clean$weather_code <- as.factor(trail_clean$weather_code)
-trail_clean$gender <- as.factor(trail_clean$gender)
-trail_clean$weather_code <- as.factor(trail_clean$weather_code)
-```
-
-```{r summary}
-summary(trail_clean)
-```
-
-```{r summary2}
-sapply(trail_clean, class)
-```
-
-## Final data cleaning
-
-TODO: eventually drop multi stage races
-TODO: train / test split
-
-First of all since we are intersted in modeling the finishing time for
-classic races, that is solo races, disputed in a single stage.
-This dataset contains also team / releay races, where is not clear
-how the times are reported, and also contains multi-stage races.
-Finally there are also "last-man-standing" races, where the pace and
-the distance are not
-These are particularly different from classic races.
-Moreover the dataset doesn't contains this type of information,
-but checking some extreme races I individued some of these particular
-races. We can drop them.
-
-
-TODO:
-Relays: 2021/71788, 2021/71789
-Multi-stage: 2014/8106, 2017/29209
-Last man standing: 2022/78956
-
-```{r drop_exotic_races}
-races_to_drop <- c("2021/71788", "2021/71789", "2014/8106", "2017/29209",
-                   "2022/78956")
-trail <- trail_clean |>
-  filter(!(race_id %in% races_to_drop))
-```
-
-
-Keep only variables of interest, and drop rows with missing values.
-
-TODO: keep race_id
-
-```{r data_cleaning}
-# select useful columns
-# drop rows with missing values
-#trail <- trail |>
-#  select(distance, elevation_gain, elevation_loss, terrain_type_paths,
-#         terrain_type_tracks, terrain_type_roads,
-#         age, gender, nationality, time) |>
-#  na.omit()
-
-#trail <- trail |>
-#  select(distance, elevation_gain, elevation_loss, terrain_type_paths,
-#         terrain_type_tracks, terrain_type_roads, elevation_max, elevation_min,
-#         elevation_avg, longest_ascent, longest_descent,
-#         time, age, gender, nationality) |>
-#  na.omit()
-
-trail <- trail |>
-  select(distance, elevation_gain, elevation_loss, terrain_type_paths,
-         terrain_type_tracks, terrain_type_roads, elevation_max, elevation_min,
-         elevation_avg, longest_ascent, longest_descent, temperature_max,
-         weather_code, temperature_max, temperature_min, temperature_mean,
-         rain_sum, wind_speed_max,
-         time, age, gender, nationality) |>
-  na.omit()
-```
-
-```{r sample}
-# dataset size
-dim(trail)
-
-# work on a fraction of the data
-trail <- trail |>
-  sample_frac(0.3)
-
-# new dataset size
-dim(trail)
-```
-
-## Data visualization
-
-```{r data_visualization, fig.width=12, fig.height=12}
-# ggpairs(trail,
-#         aes(color = gender, alpha = 0.5),
-# #        columns = c(1:8, 10),
-#         columns = c(1:14),
-#         lower = list(combo = wrap(ggally_facethist, bins = 30)),
-#         upper = list(continuous = wrap(ggally_cor, stars = FALSE)))
-```
-
-
-```{r data_corr, fig.width=12, fig.height=12}
-trail |>
-  select(-gender, -nationality) |>
-  ggcorr(label = TRUE)
-```
-
-
 ## Functions
 
+TODO: maybe to speed up plotting, add a parameter to plot only a fraction of the data
+
+To simplify the assumption verification, we can define some functions to plot
+the residuals and the qqplot of the residuals.
+
 ```{r functions}
-ggResidualPlots <- function(model) {
+plot_relationships <- function(df, response) {
+  # Get predictor names
+  predictor_names <- setdiff(names(df), response)
+
+  # Initialize list to store plots
+  plot_list <- list()
+
+  # Loop over each predictor
+  for (predictor in predictor_names) {
+    # Check if predictor is continuous or categorical
+    if (is.numeric(df[[predictor]])) {
+      # Create scatterplot for response ~ predictor
+      plot1 <- df |>
+        ggplot(aes(x = .data[[predictor]], y = .data[[response]])) +
+        geom_point() +
+        geom_smooth(method = "gam", se = TRUE) +
+        labs(x = predictor, y = response,
+             title = paste(response, "~", predictor))
+
+      # Create scatterplot for log(response) ~ predictor
+      plot2 <- df |>
+        ggplot(aes(x = .data[[predictor]], y = log(.data[[response]]))) +
+        geom_point() +
+        geom_smooth(method = "gam", se = TRUE) +
+        labs(x = predictor, y = paste("log(", response, ")"),
+             title = paste("log(", response, ") ~", predictor))
+    } else if (is.factor(df[[predictor]])) {
+      # Create boxplot for response ~ predictor
+      plot1 <- df |>
+        ggplot(aes(x = .data[[predictor]], y = .data[[response]])) +
+        geom_boxplot() +
+        labs(x = predictor, y = response,
+             title = paste(response, "~", predictor))
+
+      # Create boxplot for log(response) ~ predictor
+      plot2 <- df |>
+        ggplot(aes(x = .data[[predictor]], y = log(.data[[response]]))) +
+        geom_boxplot() +
+        labs(x = predictor, y = paste("log(", response, ")"),
+             title = paste("log(", response, ") ~", predictor))
+    } else {
+      # Skip other types
+      next
+    }
+
+    # Combine plots using patchwork
+    combined_plot <- plot1 / plot2
+
+    # Append combined plot to list
+    plot_list[[predictor]] <- combined_plot
+  }
+
+  # Print all plots
+  for (plot in plot_list) {
+    print(plot)
+  }
+}
+
+ggResidualPlots <- function(model, frac = 1) {
   # Extract residuals and fitted values
-  df <- augment(model)
+  df <- augment(model) |>
+    sample_frac(frac)
 
   # Identify continuous and discrete predictors
   all_terms <- attr(terms(model), "term.labels")
@@ -169,7 +133,7 @@ ggResidualPlots <- function(model) {
       ggplot(df, aes(x = .data[[predictor]], y = .resid)) +
         geom_point() +
         geom_hline(yintercept = 0, linetype = "dashed") +
-        geom_smooth(method = "loess") +
+        geom_smooth(method = "gam") +
         labs(x = predictor, y = "Residuals")
     } else {
       ggplot(df, aes(x = .data[[predictor]], y = .resid)) +
@@ -182,16 +146,15 @@ ggResidualPlots <- function(model) {
   fitted_plot <- ggplot(df, aes(x = .fitted, y = .resid)) +
     geom_point() +
     geom_hline(yintercept = 0, linetype = "dashed") +
-    geom_smooth(method = "loess", formula = ) +
+    geom_smooth(method = "gam", formula = ) +
     labs(x = "Fitted values", y = "Residuals")
 
-  # Combine all plots
-  combined_plot <- wrap_plots(plots, ncol = 2) / fitted_plot
+  rows <- ceiling(length(plots) / 2)
 
   # Combine all plots
   combined_plot <- wrap_plots(plots, ncol = 2) /
     fitted_plot +
-    plot_layout(heights = c(1, 0.5))
+    plot_layout(heights = c(rows, 1.3))
 
   return(combined_plot)
 }
@@ -204,9 +167,226 @@ gg_qqplot <- function(model) {
     stat_qq_point() +
     labs(x = "Theoretical quantiles", y = "Standardized residuals")
 }
+
+gg_pathplot <- function(cv_fit, num_coef_breaks = 15) {
+  # credits:
+  # https://stackoverflow.com/questions/36656752/plotting-cv-glmnet-in-r
+  # https://gist.github.com/gunthergl/bc1202b93b672e384c77da9b3769b91d
+
+  betas <- as.matrix(cv_fit$glmnet.fit$beta)
+  lambdas <- log(cv_fit$lambda)
+  non_zeros <- cv_fit$nzero
+  names(lambdas) <- colnames(betas)
+
+  tmp_nzero_breaks <- labeling::extended(range(lambdas)[1],
+                                         range(lambdas)[2],
+                                         m = num_coef_breaks)
+
+  which_closest_lambda_to_breaks <- unlist(lapply(
+    tmp_nzero_breaks,
+    function(x) which.min(abs(lambdas - x))
+  ))
+  closest_lambda_to_breaks <- lambdas[which_closest_lambda_to_breaks]
+  closest_lambda_to_breaks_labels <- non_zeros[which_closest_lambda_to_breaks]
+
+  as.data.frame(betas) |>
+    tibble::rownames_to_column("variable") |>
+    pivot_longer(-variable) |>
+    mutate(lambda = lambdas[name],
+           non_zero = non_zeros[name]) |>
+    ggplot(aes(x = lambda, y = value, col = variable)) +
+    geom_line() +
+    geom_vline(xintercept = log(cv_fit$lambda.1se),
+               col = "red",
+               linetype = "dashed") +
+    geom_label_repel(
+      data = ~ subset(.x, lambda == min(lambda)),
+      aes(label = variable), nudge_x = -0.5, max.overlaps = 20,
+    ) +
+    scale_x_continuous(
+      breaks = seq(floor(min(lambdas)),
+                   ceiling(max(lambdas)),
+                   by = 1),
+      sec.axis = sec_axis(~ .,
+                          breaks = closest_lambda_to_breaks,
+                          labels = closest_lambda_to_breaks_labels)
+    ) +
+    labs(x = "Log Lambda", y = "Coefficients",
+         title = "Path plot") +
+    theme(legend.position = "none")
+}
 ```
 
-## Analysis
+## Load data
+
+We can start by loading the previously cleaned dataset.
+
+```{r load_data, cache.lazy = FALSE}
+trail_clean <- read.csv("data/trail-clean.csv",
+                        stringsAsFactors = FALSE,
+                        na.strings = c(""))
+```
+
+Fix the data types.
+
+* `date` is a date
+* `gender` is a factor
+* `weather_code` is a factor
+
+```{r fix_data}
+# fix data types
+trail_clean$date <- as.Date(trail_clean$date, "%Y/%m/%d")
+trail_clean$gender <- as.factor(trail_clean$gender)
+trail_clean$weather_code <- as.factor(trail_clean$weather_code)
+```
+
+A quick look at the data, to see if everything is ok.
+
+TODO: try better summary
+
+```{r summary}
+summary(trail_clean)
+```
+
+## Final data cleaning
+
+TODO: train / test split ???
+
+First of all since we are intersted in modeling the finishing time for
+classic races, that is solo races, disputed in a single stage.
+This dataset contains also team / releay races, where is not clear
+how the times are reported, and also contains multi-stage races.
+Finally there are also "last-man-standing" races, where the pace and
+the distance are not
+These are particularly different from classic races.
+Moreover the dataset doesn't contains this type of information,
+but checking some extreme races I individued some of these particular
+races. We can drop them:
+
+* `2021/71788` and `2021/71789` are relays.
+* `2014/8106` and `2017/29209` are multi-stage races.
+* `2022/78956` is a "last-man-standing".
+
+```{r drop_exotic_races}
+races_to_drop <- c("2021/71788", "2021/71789", "2014/8106", "2017/29209",
+                   "2022/78956")
+trail <- trail_clean |>
+  filter(!(race_id %in% races_to_drop))
+```
+
+Keep only variables of interest, and drop rows with missing values.
+
+TODO: keep race_id
+TODO: ??? date: yes likely add it (like days from first, or maybe month/year)
+
+TODO: NA: check missing at random
+
+We can drop the following variables:
+
+* `name`, `subname`, and `url`: not useful for predicion. In principle they
+  could be used to extract some information from internet, but in case
+  it is needed, we can use the `race_id` to recover them.
+* `start_time`: we can expect that it not useful to predict the final time.
+* `time_limit`: as we have seen in the initial analysis that it is quite noisy.
+  Potentially id can help predict the final time, but I prefer not to use it,
+  also because the models that we will fit could also be used to find a
+  reasonable time limit.
+* `aid_stations`: also this variable is quite noisy, and it is not clear
+  how it is reported.
+* `participants`: really noisy variable, and moreover it's not a characteristic
+  of the race.
+* `itra_points`, `mountain_level` and `finisher_level`: these are variables
+  computed with some algorithm, based on the races characteristics and
+  would not be interesting to use them to predict the final time, specifically
+  because they are not interpretable.
+* `city` and `nation`: these are really big categorical variables, and
+  in principle could be useful to predict the final time, but it
+  reasonable to assume that the other variables already capture the
+  important information related to these variables (and in a much more
+  fine grained way, such as the weather conditions, the terrain type,
+  the elevation, etc.
+* `latitude` and `longitude`: similar to the previous.
+* `runner`: the runner name is a string.
+* `rank`: it is a really interesting predictor for the final time,
+  and would allow the potential users of the model to predict the
+  time needed to be in a certain position. However, it is not a
+  characteristic of the race, and my goal is to predict the time
+  basing only on the race information.
+
+Note that `race_id` is keeped to be able to recover all the races information.
+
+TODO(
+  date ???
+
+  rank???????????  (maybe relative position: rank / participants
+                    to be **invariant** to the number of participants)
+                   (I think I prefer to drop it because it's not a variable
+                    that describes the races, and I want to predict the
+                    time depending only on the race information)
+                   (If I add rank, also participants becomes important
+                    because it's harder to be in the first positions
+                    if a lot of participants (TODO useful also for winner time))
+)
+
+## Missing values
+
+TODO: missing at random ???
+
+```{r missing_values}
+
+```
+
+We can proceed to drop the missing values.
+
+```{r drop_na}
+# select useful columns
+trail <- trail |>
+  select(race_id, distance, elevation_gain, elevation_loss, terrain_type_paths,
+         terrain_type_tracks, terrain_type_roads, elevation_max, elevation_min,
+         elevation_avg, longest_ascent, longest_descent,
+         weather_code, temperature_max, temperature_min, temperature_mean,
+         rain_sum, wind_speed_max, age, gender, nationality, time) |>
+  na.omit()
+```
+
+The final size of the whole dataset is:
+
+```{r final_size}
+dim(trail)
+```
+
+We can keep apart a fraction of the data to use as test set. This will be
+useful to evaluate the performance of the models on unseen data.
+
+```{r train_test_split}
+# test set
+trail_test <- trail |>
+  sample_frac(0.25)
+
+dim(trail_test)[1]
+
+# train set
+trail <- trail |>
+  anti_join(trail_test)
+
+dim(trail)[1]
+```
+
+TODO: decide what to do with sample
+
+For the analysis we can work on a fraction of the data, to speed up the
+computation.
+
+```{r sample}
+# work on a fraction of the data
+trail <- trail |>
+  sample_frac(0.1)
+
+# new dataset size
+dim(trail)
+```
+
+## Pre analysis
 
 Before starting the actual analysis, we can add some variables to the dataset
 that might be useful for the modeling.
@@ -255,6 +435,8 @@ nations <- read.csv("data/nations.csv",
                     row.names = "nation")
 ```
 
+TODO: note that this step drops na values
+
 ```{r analysis0}
 trail <- trail |>
   mutate(elevation_change = elevation_gain - elevation_loss) |>
@@ -273,20 +455,104 @@ trail <- trail |>
       "82", "85", "86", "95", "96", "99") ~ "heavy_prec",
   ))) |>
   mutate(runner_continent = nations[nationality, "continent"]) |>
+  mutate(terrain_type = relevel(terrain_type, ref = "mixed"),
+         gender = relevel(gender, ref = "M"),
+         weather = relevel(weather, ref = "good"),
+         runner_continent = relevel(runner_continent, ref = "Europe")) |>
   select(-elevation_loss, -terrain_type_roads) |>
   na.omit()
 ```
 
-```{r analysis1}
-colnames(trail)
-sapply(trail, class)
+## Data visualization
+
+We can visualize some of the variables to get a better understanding of
+the data.
+
+```{r data_visualization, fig.width=12, fig.height=12}
+trail |>
+  sample_frac(0.1) |>
+  ggpairs(aes(color = gender, alpha = 0.5),
+          columns = c(2:3, 6:8, 11, 13:14, 17:20, 22),
+          lower = list(combo = wrap(ggally_facethist, bins = 30)),
+          upper = list(continuous = wrap(ggally_cor, stars = FALSE)))
 ```
+
+
+```{r data_corr, fig.width=12, fig.height=12}
+trail |>
+  select(-race_id, -gender, -nationality, -weather_code) |>
+  ggcorr(label = TRUE, hjust = .85, size = 3, layout.exp = 2)
+```
+
+```{r eda, fig.width=12, fig.height=10}
+# TODO: use larger sample
+trail |>
+  sample_frac(0.1) |>
+  mutate(log_distance = log(distance),
+         distance_squared = distance^2,
+         distance_squared = sqrt(distance),
+         log_elevation_gain = log(elevation_gain)) |>
+  plot_relationships("time")
+
+# TODO: plot some interactions
+
+# log(time) ~ log(distance):gender
+trail |>
+  sample_frac(0.1) |>
+  ggplot(aes(x = log(distance), y = log(time), colour = gender)) +
+  geom_point(alpha = 0.5) +
+  geom_smooth(method = "lm", formula = y ~ x, se = FALSE) +
+  labs(x = "log(distance)", y = "log(time)",
+       title = "log(time) ~ log(distance):gender")
+
+# log(time) ~ log(distance):terrain_type
+trail |>
+  sample_frac(0.1) |>
+  ggplot(aes(x = log(distance), y = log(time), colour = terrain_type)) +
+  geom_point(alpha = 0.5) +
+  geom_smooth(method = "lm", formula = y ~ x, se = FALSE) +
+  labs(x = "log(distance)", y = "log(time)",
+       title = "log(time) ~ log(distance):terrain_type")
+
+# log(time) ~ log(distance):weather
+trail |>
+  sample_frac(0.1) |>
+  ggplot(aes(x = log(distance), y = log(time), colour = weather)) +
+  geom_point(alpha = 0.5) +
+  geom_smooth(method = "lm", formula = y ~ x, se = FALSE) +
+  labs(x = "log(distance)", y = "log(time)",
+       title = "log(time) ~ log(distance):weather")
+```
+
+
+## Modeling
 
 We want to model the time to finish the race expressed in hours.
 It's a always positive variable, and it's positively skewed.
 
 This might suggest to use a log transformation.
 
+### Formula
+
+TODO try
+* terrain_type_tracks * log(distance)
+* terrain_type_paths * log(distance)
+
+TODO: eda on log(time) for all the variables
+
+```{r formula}
+formula_null <- with(trail, log(time) ~ 1)
+formula_full <- with(trail, log(time) ~ .
+                            - race_id
+                            - terrain_type_tracks
+                            - terrain_type_paths
+                            - weather_code
+                            - nationality
+                            + log(distance) + I(distance^2)
+                            + log(elevation_gain) + I(elevation_gain^2)
+                            + terrain_type : log(distance)
+                            + gender : log(distance))
+```
 
 ### Best subset selection
 
@@ -295,18 +561,7 @@ library(leaps)
 ```
 
 ```{r best_subset}
-regfit_full <- regsubsets(log(time) ~ distance + log(distance) + elevation_gain
-                                      + I(elevation_gain^2)
-                                      + terrain_type_paths
-                                      + terrain_type_tracks + elevation_avg
-                                      + longest_ascent + longest_descent
-                                      + temperature_max
-                                      + temperature_max
-                                      + temperature_mean
-                                      + rain_sum
-                                      + wind_speed_max
-                                      + age + gender,
-                          data = trail, nvmax = 19, really.big = TRUE)
+regfit_full <- regsubsets(formula_full, data = trail, nvmax = 19)
 reg_summary <- summary(regfit_full)
 reg_summary
 ```
@@ -340,10 +595,7 @@ points(best.bic, reg_summary$bic[best.bic], col = "red", cex = 2, pch = 20)
 ### Stepwise selection
 
 ```{r stepwise}
-regfit_bdir <- regsubsets(log(time) ~ . + log(distance) + I(distance^2)
-                          + I(elevation_gain^2) + log(elevation_gain)
-                          - nationality - weather_code,
-                          data = trail, nvmax = 19, method = "seqrep")
+regfit_bdir <- regsubsets(formula_full, data = trail, method = "seqrep")
 reg_summary <- summary(regfit_bdir)
 reg_summary
 ```
@@ -377,44 +629,53 @@ points(best.bic, reg_summary$bic[best.bic], col = "red", cex = 2, pch = 20)
 ### Stepwise selection (step)
 
 ```{r stepwise_step}
-stepmod <- step(lm(log(time) ~ . + log(distance) + I(distance^2)
-                + I(elevation_gain^2) + log(elevation_gain)
-                - nationality - weather_code, data = trail), direction = "both")
+stepmod <- step(lm(formula_null),
+                scope = list(upper = formula_full),
+                direction = "both")
 summary(stepmod)
 ```
 
 ```{r stepwise_step_plot, fig.width=12, fig.height=20}
-ggResidualPlots(stepmod)
+ggResidualPlots(stepmod, frac = 0.1)
+```
+
+```{r stepwise_step_qqplot, fig.width=12, fig.height=12}
 gg_qqplot(stepmod)
 ```
 
-
 ### Ridge
 
-```{r ridge_lib}
-library(glmnetUtils)
-```
-
-
 ```{r ridge}
-ridge <- cv.glmnet(log(time) ~ . + log(distance) + I(distance^2) + I(elevation_gain^2) + log(elevation_gain), data = trail, alpha = 0)
-
-plot(ridge)
-# plot(ridge, xvar = "lambda", label = TRUE)
-
+cv_ridge <- cv.glmnet(formula_full, data = trail, alpha = 0)
 ```
 
+```{r ridge_cv_plot, fig.width=12, fig.height=12}
+# cross validation plot
+plot(cv_ridge)
+```
+
+```{r ridge_path_plot, fig.width=12, fig.height=12}
+# path plot
+gg_pathplot(cv_ridge)
+```
 
 ### Lasso
 
 ```{r lasso}
-lasso <- cv.glmnet(log(time) ~ . + log(distance) + I(distance^2) + I(elevation_gain^2) + log(elevation_gain), data = trail, alpha = 1)
-
-plot(lasso)
-# plot(lasso, xvar = "lambda", label = TRUE)
-
-summary(lasso)
-
-coef(lasso, s = "lambda.min")
-coef(lasso, s = "lambda.1se")
+cv_lasso <- cv.glmnet(formula_full, data = trail, alpha = 1)
 ```
+
+```{r lasso_cv_plot, fig.width=12, fig.height=12}
+# cross validation plot
+plot(cv_lasso)
+```
+
+```{r lasso_path_plot, fig.width=12, fig.height=12}
+gg_pathplot(cv_lasso)
+```
+
+```{r lasso_coef}
+# coef(lasso, s = "lambda.min")
+# coef(lasso, s = "lambda.1se")
+```
+
