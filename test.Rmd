@@ -1609,9 +1609,9 @@ The first is for sure incorrect. And also the second is.
 
 ```{r pre_elevation_min3}
 trail$elevation_min <- replace(trail$elevation_min,
-                               trail$elevation_min < 450, NA)
+                               trail$elevation_min < -450, NA)
 races$elevation_min <- replace(races$elevation_min,
-                               races$elevation_min < 450, NA)
+                               races$elevation_min < -450, NA)
 ```
 
 ```{r pre_elevation_min4}
