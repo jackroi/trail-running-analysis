@@ -7,7 +7,7 @@ output:
     theme: cosmo
     toc: true
     number_sections: false
-    toc_depth: 2
+    toc_depth: 3
     # code_folding: show
 ---
 
@@ -37,9 +37,8 @@ library(broom)
 library(patchwork)
 library(qqplotr)
 library(glmnetUtils)
-
 library(mgcv)
-library(car)    # TODO: likeyly not needed (probably needed)
+library(car)
 ```
 
 Fixing the seed for reproducibility.
@@ -52,8 +51,8 @@ set.seed(123)
 
 TODO: maybe to speed up plotting, add a parameter to plot only a fraction of the data
 
-To simplify the assumption verification, we can define some functions to plot
-the residuals and the qqplot of the residuals.
+To simplify various aspects of the analysis, such as residuals inspection, and
+error computation, we can define some functions to avoid repeating code.
 
 ```{r functions}
 plot_relationships <- function(df, response) {
@@ -82,6 +81,14 @@ plot_relationships <- function(df, response) {
         geom_smooth(method = "gam", se = TRUE) +
         labs(x = predictor, y = paste("log(", response, ")"),
              title = paste("log(", response, ") ~", predictor))
+
+      # Create scatterplot for sqrt(response) ~ predictor
+      plot3 <- df |>
+        ggplot(aes(x = .data[[predictor]], y = sqrt(.data[[response]]))) +
+        geom_point() +
+        geom_smooth(method = "gam", se = TRUE) +
+        labs(x = predictor, y = paste("sqrt(", response, ")"),
+             title = paste("sqrt(", response, ") ~", predictor))
     } else if (is.factor(df[[predictor]])) {
       # Create boxplot for response ~ predictor
       plot1 <- df |>
@@ -96,13 +103,20 @@ plot_relationships <- function(df, response) {
         geom_boxplot() +
         labs(x = predictor, y = paste("log(", response, ")"),
              title = paste("log(", response, ") ~", predictor))
+
+      # Create boxplot for sqrt(response) ~ predictor
+      plot3 <- df |>
+        ggplot(aes(x = .data[[predictor]], y = sqrt(.data[[response]]))) +
+        geom_boxplot() +
+        labs(x = predictor, y = paste("sqrt(", response, ")"),
+             title = paste("sqrt(", response, ") ~", predictor))
     } else {
       # Skip other types
       next
     }
 
     # Combine plots using patchwork
-    combined_plot <- plot1 / plot2
+    combined_plot <- plot1 / plot2 / plot3
 
     # Append combined plot to list
     plot_list[[predictor]] <- combined_plot
@@ -215,34 +229,45 @@ gg_pathplot <- function(cv_fit, num_coef_breaks = 15) {
          title = "Path plot") +
     theme(legend.position = "none")
 }
+
+mse <- function(y, y_hat) {
+  mean((y - y_hat)^2)
+}
+
+rmse <- function(y, y_hat) {
+  sqrt(mse(y, y_hat))
+}
+
+mae <- function(y, y_hat) {
+  mean(abs(y - y_hat))
+}
+
+mape <- function(y, y_hat) {
+  mean(abs((y - y_hat) / y))
+}
 ```
 
 ## Load data
 
-We can start by loading the previously cleaned dataset.
-
-```{r load_data, cache.lazy = FALSE}
-trail_clean <- read.csv("data/trail-clean.csv",
-                        stringsAsFactors = FALSE,
-                        na.strings = c(""))
-```
-
-Fix the data types.
+We can start by loading the previously cleaned dataset, and fixing the data
+types:
 
 * `date` is a date
 * `gender` is a factor
 * `weather_code` is a factor
 
-```{r fix_data}
+```{r load_data, cache.lazy = FALSE}
+trail_clean <- read.csv("data/trail-clean.csv",
+                        stringsAsFactors = FALSE,
+                        na.strings = c(""))
+
 # fix data types
-trail_clean$date <- as.Date(trail_clean$date, "%Y/%m/%d")
+trail_clean$date <- as.Date(trail_clean$date, "%Y-%m-%d")
 trail_clean$gender <- as.factor(trail_clean$gender)
 trail_clean$weather_code <- as.factor(trail_clean$weather_code)
 ```
 
 A quick look at the data, to see if everything is ok.
-
-TODO: try better summary
 
 ```{r summary}
 summary(trail_clean)
@@ -250,14 +275,13 @@ summary(trail_clean)
 
 ## Final data cleaning
 
-TODO: train / test split ???
-
 First of all since we are intersted in modeling the finishing time for
 classic races, that is solo races, disputed in a single stage.
 This dataset contains also team / releay races, where is not clear
 how the times are reported, and also contains multi-stage races.
-Finally there are also "last-man-standing" races, where the pace and
-the distance are not
+Finally there are also "last-man-standing" races, where there will be
+just a winner, and the other runners will be eliminated at each lap,
+for example for not being able to finish the lap in a given time.
 These are particularly different from classic races.
 Moreover the dataset doesn't contains this type of information,
 but checking some extreme races I individued some of these particular
@@ -274,18 +298,15 @@ trail <- trail_clean |>
   filter(!(race_id %in% races_to_drop))
 ```
 
-Keep only variables of interest, and drop rows with missing values.
-
-TODO: keep race_id
-TODO: ??? date: yes likely add it (like days from first, or maybe month/year)
-
-TODO: NA: check missing at random
-
-We can drop the following variables:
+It's better to keep only the variables of interest, so we can proceed
+to drop some of the variables:
 
 * `name`, `subname`, and `url`: not useful for predicion. In principle they
   could be used to extract some information from internet, but in case
   it is needed, we can use the `race_id` to recover them.
+* `date`: might be interesting to understand if there is some trend in
+  the finishing time, but the idea of this analysis is to predict the
+  time using characteristic of the race, or of the runner.
 * `start_time`: we can expect that it not useful to predict the final time.
 * `time_limit`: as we have seen in the initial analysis that it is quite noisy.
   Potentially id can help predict the final time, but I prefer not to use it,
@@ -302,7 +323,7 @@ We can drop the following variables:
 * `city` and `nation`: these are really big categorical variables, and
   in principle could be useful to predict the final time, but it
   reasonable to assume that the other variables already capture the
-  important information related to these variables (and in a much more
+  important information related to these variables and in a much more
   fine grained way, such as the weather conditions, the terrain type,
   the elevation, etc.
 * `latitude` and `longitude`: similar to the previous.
@@ -311,30 +332,369 @@ We can drop the following variables:
   and would allow the potential users of the model to predict the
   time needed to be in a certain position. However, it is not a
   characteristic of the race, and my goal is to predict the time
-  basing only on the race information.
+  basing only on the race and runner information.
 
 Note that `race_id` is keeped to be able to recover all the races information.
 
-TODO(
-  date ???
-
-  rank???????????  (maybe relative position: rank / participants
-                    to be **invariant** to the number of participants)
-                   (I think I prefer to drop it because it's not a variable
-                    that describes the races, and I want to predict the
-                    time depending only on the race information)
-                   (If I add rank, also participants becomes important
-                    because it's harder to be in the first positions
-                    if a lot of participants (TODO useful also for winner time))
-)
-
 ## Missing values
+
+```{r missing_row_count, include=FALSE}
+num_rows <- trail |> nrow() |> scales::comma()
+```
 
 TODO: missing at random ???
 
-```{r missing_values}
+The dataset contains some missing values, that we need to take care of.
+
+### Time
+
+```{r missing_time_count, include=FALSE}
+num_time_missing <- trail |> filter(is.na(time)) |> nrow() |> scales::comma()
+```
+
+There are `r num_time_missing`/`r num_rows` missing values
+in the `time` variable.
+
+Being this the target variable, we can't do anything other than drop
+these rows. But does the assumption of missing at random hold?
+
+Missing values for `time` happens for three main reasons:
+
+1. The race organizers didn't report the ranking.
+2. The race was canceled.
+3. The runner was disqualified, either for not respecting the time limit,
+  or for not being able to complete the race, or even for not respecting
+  the rules.
+
+One of the main predictors for the final time is the distance, so we may try to
+understand if the missing values are related to the distance.
+
+```{r missing_time_analysis}
+trail |>
+  ggplot(aes(x = distance, fill = is.na(time))) +
+  geom_histogram(bins = 30, na.rm = TRUE) +
+  labs(x = "Distance", y = "Count",
+       title = "Histogram of distance for rows with and without missing values",
+       fill = "Missing values")
+
+trail |>
+  summarise(count_na = sum(is.na(time)),
+            .by = c(race_id, distance)) |>
+  mutate(missing = case_when(
+    count_na == 0 ~ "Races without missing values",
+    count_na == 1 ~ "Races without ranking",
+    count_na > 1 ~ "Races with missing times",
+    TRUE ~ "no"
+  )) |>
+  mutate(missing = factor(missing,
+                          levels = c("Races without missing values",
+                                     "Races without ranking",
+                                     "Races with missing times"))) |>
+  ggplot(aes(x = distance, fill = missing)) +
+  geom_histogram(bins = 30, na.rm = TRUE) +
+  labs(x = "Distance",
+       y = "Count",
+       title = paste("Number of races by distance with different types",
+                     "of missing values"),
+       fill = "Missing values types")
+```
+
+They doesn't seem to be related to the distance, and it's a good news,
+however it's not sufficient to say that they are missing at random.
+
+### Distance
+
+```{r missing_distance_count, include=FALSE}
+num_distance_missing <- trail |>
+  filter(is.na(distance)) |>
+  nrow() |>
+  scales::comma()
+```
+
+There are `r num_distance_missing`/`r num_rows` missing values in the
+`distance` predictor. As can be seen below, these missing appear only
+when the `time` is missing.
+
+```{r missing_distance_analysis}
+trail |>
+  filter(is.na(distance)) |>
+  select(race_id, distance, time) |>
+  as.data.frame()
+```
+
+So we can safely drop these rows, also considering the low number of
+missing values.
+
+### Elevation gain and loss
+
+```{r missing_elevation_gain_loss_count, include=FALSE}
+num_elevation_gain_missing <- trail |>
+  filter(is.na(elevation_gain)) |>
+  nrow() |>
+  scales::comma()
+
+num_elevation_loss_missing <- trail |>
+  filter(is.na(elevation_loss)) |>
+  nrow() |>
+  scales::comma()
+```
+
+There are `r num_elevation_gain_missing`/`r num_rows` missing values in the
+`elevation_gain` predictor, and `r num_elevation_loss_missing`/`r num_rows`
+missing values in the `elevation_loss` predictor.
+Here it is a sample of the rows with missing values:
+
+```{r missing_elevation_gain_loss_analysis1}
+trail |>
+  filter(is.na(elevation_gain)) |>
+  select(race_id, elevation_gain, time) |>
+  sample_n(10) |>
+  as.data.frame()
+
+trail |>
+  filter(is.na(elevation_loss)) |>
+  select(race_id, elevation_loss, time) |>
+  sample_n(10) |>
+  as.data.frame()
+```
+
+And here the boxplots of the time for the missing and not missing values:
+
+```{r missing_elevation_gain_loss_analysis2, fig.width=10, fig.height=6}
+p1 <- trail |>
+  summarise(avg_time = mean(time, na.rm = TRUE),
+            .by = c(race_id, elevation_gain)) |>
+  ggplot(aes(x = is.na(elevation_gain), y = avg_time)) +
+  geom_boxplot(na.rm = TRUE) +
+  labs(x = "Missing elevation_gain", y = "Time (h)",
+       title = "Boxplot of time by missing elevation_gain")
+
+p2 <- trail |>
+  summarise(avg_time = mean(time, na.rm = TRUE),
+            .by = c(race_id, elevation_loss)) |>
+  ggplot(aes(x = is.na(elevation_loss), y = avg_time)) +
+  geom_boxplot(na.rm = TRUE) +
+  labs(x = "Missing elevation_loss", y = "Time (h)",
+       title = "Boxplot of time by missing elevation_loss")
+
+p1 + p2
+```
+
+From the boxplot above there seems to be a difference in the distribution
+of the time for the missing and not missing values of `elevation_gain`,
+and much less for `elevation_loss`. However, the number of missing values
+is quite low, so it might be due to chance.
+
+### Terrain type
+
+```{r missing_terrain_type_count, include=FALSE}
+num_terrain_roads_missing <- trail |>
+  filter(is.na(terrain_type_roads)) |>
+  nrow() |>
+  scales::comma()
+
+num_terrain_tracks_missing <- trail |>
+  filter(is.na(terrain_type_tracks)) |>
+  nrow() |>
+  scales::comma()
+
+num_terrain_paths_missing <- trail |>
+  filter(is.na(terrain_type_paths)) |>
+  nrow() |>
+  scales::comma()
+```
+
+There are `r num_terrain_roads_missing`/`r num_rows` missing values in the
+`terrain_type_roads` predictor, `r num_terrain_tracks_missing`/`r num_rows`
+missing values in the `terrain_type_tracks` predictor, and
+`r num_terrain_paths_missing`/`r num_rows` missing values in the
+`terrain_type_paths` predictor.
+As can be seen below, these missing appear only
+when the `time` is missing.
+
+```{r missing_terrain_type_analysis1}
+trail |>
+  filter(is.na(terrain_type_roads)) |>
+  select(race_id, terrain_type_roads, time) |>
+  as.data.frame()
+
+trail |>
+  filter(is.na(terrain_type_tracks)) |>
+  select(race_id, terrain_type_tracks, time) |>
+  as.data.frame()
+
+trail |>
+  filter(is.na(terrain_type_paths)) |>
+  select(race_id, terrain_type_paths, time) |>
+  as.data.frame()
+```
+
+So we can safely drop these rows, also considering the low number of
+missing values.
+
+### Elevation max, min, avg
+
+```{r missing_elevation_max_count, include=FALSE}
+num_elevation_max_missing <- trail |>
+  filter(is.na(elevation_max)) |>
+  nrow() |>
+  scales::comma()
+
+num_elevation_min_missing <- trail |>
+  filter(is.na(elevation_min)) |>
+  nrow() |>
+  scales::comma()
+
+num_elevation_avg_missing <- trail |>
+  filter(is.na(elevation_avg)) |>
+  nrow() |>
+  scales::comma()
+```
+
+There are `r num_elevation_max_missing`/`r num_rows` missing values in the
+`elevation_max` predictor, `r num_elevation_min_missing`/`r num_rows`
+missing values in the `elevation_min` predictor, and
+`r num_elevation_avg_missing`/`r num_rows` missing values in the
+`elevation_avg` predictor.
+
+The number of missing values is pretty high. The reason is that these
+information where not reported by the race organizers directly, but they
+were provided by another site that required the race organizers to
+upload a gps file of the race.
+
+```{r missing_elevation_analysis1}
+trail |>
+  filter(is.na(elevation_max) | is.na(elevation_min) | is.na(elevation_avg)) |>
+  select(race_id, elevation_max, elevation_min, elevation_avg, time) |>
+  sample_n(10) |>
+  as.data.frame()
+```
+
+And here the histogram and boxplot of the time for the missing
+and not missing values:
+
+```{r missing_elevation_analysis2}
+# histogram of time by missing elevation_max
+trail |>
+  ggplot(aes(x = time, fill = is.na(elevation_max))) +
+  geom_histogram(bins = 30, na.rm = TRUE) +
+  scale_y_continuous(labels = scales::comma) +
+  labs(x = "Time (h)", y = "Count",
+       title = "Histogram of time by missing elevation_max",
+       fill = "Missing elevation_max")
+
+# boxplot of time by missing elevation_max
+trail |>
+  summarise(avg_time = mean(time, na.rm = TRUE),
+            .by = c(race_id, elevation_max)) |>
+  ggplot(aes(x = is.na(elevation_max), y = avg_time)) +
+  geom_boxplot(na.rm = TRUE) +
+  labs(x = "Missing elevation_max", y = "Time (h)",
+       title = "Boxplot of time by missing elevation_max")
+```
+
+From the plots above there seems not to be any difference in the distribution
+of the time for the missing and not missing values of `elevation_max`.
+
+TODO above (check what I've written) + need min and avg ???
+
+TODO: likely same for longest_*
+
+---
+
+### Weather
+
+```{r missing_weather_count, include=FALSE}
+num_weather_missing <- trail |>
+  filter(is.na(weather_code)) |>
+  nrow() |>
+  scales::comma()
+```
+
+There are `r num_weather_missing`/`r num_rows` missing values in all
+the weather related predictors (`weather_code`, `temperature_max`,
+`temperature_min`, `temperature_mean`, `rain_sum`, `wind_speed_max`).
+This is due to the fact that they were not provided by race organizers,
+but were obtained at the time of dataset creation, by querying an historic
+weather API, with the name of the city and the date of the first day of race.
+However, sometimes these data are not available, so the weather could not
+be retrieved, or similarly the city name could not be found.
+
+```{r missing_weather_analysis1}
+trail |>
+  filter(is.na(weather_code)) |>
+  select(race_id, weather_code, temperature_max, rain_sum, time) |>
+  sample_n(10) |>
+  as.data.frame()
+```
+
+And here the histogram and boxplot of the time for the missing
+and not missing values:
+
+```{r missing_weather_analysis2}
+# histogram of time by missing weather_code
+trail |>
+  ggplot(aes(x = time, fill = is.na(weather_code))) +
+  geom_histogram(bins = 30, na.rm = TRUE) +
+  scale_y_continuous(labels = scales::comma) +
+  labs(x = "Time (h)", y = "Count",
+       title = "Histogram of time by missing weather_code")
+
+# boxplot of time by missing weather
+trail |>
+  summarise(avg_time = mean(time, na.rm = TRUE),
+            .by = c(race_id, weather_code)) |>
+  ggplot(aes(x = is.na(weather_code), y = avg_time)) +
+  geom_boxplot(na.rm = TRUE) +
+  labs(x = "Missing weather", y = "Time (h)",
+       title = "Boxplot of time by missing weather")
+```
+
+From the plots above there seems not to be any difference in the distribution
+of the time for the missing and not missing values of weather information.
+
+### Runner information
+
+TODO: age, gender, nationality
+
+```{r missing_runner_count, include=FALSE}
+num_age_missing <- trail |>
+  filter(is.na(age)) |>
+  nrow() |>
+  scales::comma()
+
+num_gender_missing <- trail |>
+  filter(is.na(gender)) |>
+  nrow() |>
+  scales::comma()
+
+num_nationality_missing <- trail |>
+  filter(is.na(nationality)) |>
+  nrow() |>
+  scales::comma()
+```
+
+There are `r num_age_missing`/`r num_rows` missing values in the
+`age` predictor, `r num_gender_missing`/`r num_rows` missing values in the
+`gender` predictor, and `r num_nationality_missing`/`r num_rows` missing
+values in the `nationality` predictor.
+Many of these missing values are due to the fact that the information
+reported were either not complete, or not reasonable (eg. age > 120).
+
+TODO
+
+```{r missing_runner_analysis1}
 
 ```
+
+
+```{r knitr_end, cache=FALSE}
+knitr::knit_exit()
+```
+
+TODO:
+In absence of better things to do, we can drop these rows, knowing that
+we may be injecting some bias in the analysis.
 
 We can proceed to drop the missing values.
 
@@ -469,12 +829,12 @@ We can visualize some of the variables to get a better understanding of
 the data.
 
 ```{r data_visualization, fig.width=12, fig.height=12}
-trail |>
-  sample_frac(0.1) |>
-  ggpairs(aes(color = gender, alpha = 0.5),
-          columns = c(2:3, 6:8, 11, 13:14, 17:20, 22),
-          lower = list(combo = wrap(ggally_facethist, bins = 30)),
-          upper = list(continuous = wrap(ggally_cor, stars = FALSE)))
+# trail |>
+#   sample_frac(0.1) |>
+#   ggpairs(aes(color = gender, alpha = 0.5),
+#           columns = c(2:3, 6:8, 11, 13:14, 17:20, 22),
+#           lower = list(combo = wrap(ggally_facethist, bins = 30)),
+#           upper = list(continuous = wrap(ggally_cor, stars = FALSE)))
 ```
 
 
@@ -522,6 +882,15 @@ trail |>
   geom_smooth(method = "lm", formula = y ~ x, se = FALSE) +
   labs(x = "log(distance)", y = "log(time)",
        title = "log(time) ~ log(distance):weather")
+
+# log(time) ~ log(distance):runner_continent
+trail |>
+  sample_frac(1) |>
+  ggplot(aes(x = log(distance), y = log(time), colour = runner_continent)) +
+  geom_point(alpha = 0.5) +
+  geom_smooth(method = "lm", formula = y ~ x, se = FALSE) +
+  labs(x = "log(distance)", y = "log(time)",
+       title = "log(time) ~ log(distance):runner_continent")
 ```
 
 
@@ -548,8 +917,10 @@ formula_full <- with(trail, log(time) ~ .
                             - terrain_type_paths
                             - weather_code
                             - nationality
-                            + log(distance) + I(distance^2)
-                            + log(elevation_gain) + I(elevation_gain^2)
+                            + log(distance) + I(log(distance)^3)
+                            + I(distance^2)
+                            + log(elevation_gain) + I(log(elevation_gain)^3)
+                            + I(elevation_gain^2)
                             + terrain_type : log(distance)
                             + gender : log(distance))
 ```
@@ -631,17 +1002,36 @@ points(best.bic, reg_summary$bic[best.bic], col = "red", cex = 2, pch = 20)
 ```{r stepwise_step}
 stepmod <- step(lm(formula_null),
                 scope = list(upper = formula_full),
-                direction = "both")
+                direction = "both",
+                k = log(nrow(trail)))
 summary(stepmod)
 ```
 
 ```{r stepwise_step_plot, fig.width=12, fig.height=20}
-ggResidualPlots(stepmod, frac = 0.1)
+ggResidualPlots(stepmod, frac = 0.3)
 ```
 
 ```{r stepwise_step_qqplot, fig.width=12, fig.height=12}
 gg_qqplot(stepmod)
 ```
+
+```{r stepwise_step_qqplot2, fig.width=12, fig.height=12}
+qqPlot(stepmod)
+```
+
+```{r stepwise_step_power_transf}
+# val <- powerTransform(stepmod)
+# val
+# mod_test <- update(stepmod, (time ^ val$round) ~ .)
+# gg_qqplot()
+
+mod_test = update(stepmod, time ~ .)
+powerTransform(mod_test)
+
+vif(mod_test)
+influenceIndexPlot(mod_test, "cook")
+```
+
 
 ### Ridge
 
@@ -679,3 +1069,88 @@ gg_pathplot(cv_lasso)
 # coef(lasso, s = "lambda.1se")
 ```
 
+
+## Test error
+
+```{r test__fix_data}
+trail_test <- trail_test |>
+  mutate(elevation_change = elevation_gain - elevation_loss) |>
+  mutate(terrain_type = as.factor(case_when(
+    terrain_type_roads >= 0.75 ~ "road",
+    terrain_type_paths >= 0.75 ~ "path",
+    terrain_type_tracks >= 0.75 ~ "track",
+    .default = "mixed"
+  ))) |>
+  mutate(weather = as.factor(case_match(
+    as.character(weather_code),
+    c("0", "1", "2", "3") ~ "good",
+    c("45", "48", "51", "53", "55", "56", "71") ~ "light_prec",
+    c("57", "61", "63", "66", "73") ~ "moderate_prec",
+    c("65", "67", "75", "77", "80", "81",
+      "82", "85", "86", "95", "96", "99") ~ "heavy_prec",
+  ))) |>
+  mutate(runner_continent = nations[nationality, "continent"]) |>
+  mutate(terrain_type = relevel(terrain_type, ref = "mixed"),
+         gender = relevel(gender, ref = "M"),
+         weather = relevel(weather, ref = "good"),
+         runner_continent = relevel(runner_continent, ref = "Europe")) |>
+  select(-elevation_loss, -terrain_type_roads) |>
+  na.omit()
+```
+
+```{r test_error}
+# compute MSE, RMSE, MAE, MAPE
+
+# compute test error
+error <- function(model, data) {
+  y <- data$time
+  y_hat <- exp(predict(model, data))
+  list(mse = mse(y, y_hat),
+       rmse = rmse(y, y_hat),
+       mae = mae(y, y_hat),
+       mape = mape(y, y_hat))
+}
+
+dim(trail)
+dim(trail_test)
+
+# train error
+error(stepmod, trail)
+
+# test error
+error(stepmod, trail_test)
+
+
+# train error
+y <- trail$time
+y_hat <- exp(predict(cv_lasso, trail, s = "lambda.1se"))
+list(mse = mse(y, y_hat),
+     rmse = rmse(y, y_hat),
+     mae = mae(y, y_hat),
+     mape = mape(y, y_hat))
+
+# test error
+y <- trail_test$time
+y_hat <- exp(predict(cv_lasso, trail_test, s = "lambda.1se"))
+list(mse = mse(y, y_hat),
+     rmse = rmse(y, y_hat),
+     mae = mae(y, y_hat),
+     mape = mape(y, y_hat))
+
+# # train error
+# error(cv_lasso$glmnet.fit, trail)
+
+# # test error
+# error(cv_lasso$glmnet.fit, trail_test)
+```
+
+
+```{r plot_pred}
+plot(trail_test$time, exp(predict(cv_lasso, trail_test, s = "lambda.1se")))
+abline(a = 0, b = 1, col = "red")
+```
+
+```{r plot_pred2}
+plot(trail_test$time, exp(predict(cv_lasso, trail_test, s = "lambda.min")))
+abline(a = 0, b = 1, col = "red")
+```
