@@ -397,6 +397,21 @@ trail |>
        title = paste("Number of races by distance with different types",
                      "of missing values"),
        fill = "Missing values types")
+
+# distribution of races without ranking over time
+trail |>
+  group_by(race_id) |>
+  mutate(finishers_count = sum(!is.na(time)),
+         dnf_count = sum(rank == "DNF", na.rm = TRUE),
+         true_participants = finishers_count + dnf_count) |>
+  ungroup() |>
+  distinct(race_id, .keep_all = TRUE) |>
+  ggplot(aes(x = date, fill = true_participants == 0)) +
+  geom_histogram(bins = 50, na.rm = TRUE) +
+  scale_y_continuous(labels = scales::comma) +
+  labs(x = "Date", y = "Count",
+       title = "Distribution of races without ranking over time",
+       fill = "Missing ranking")
 ```
 
 They doesn't seem to be related to the distance, and it's a good news,
@@ -515,24 +530,15 @@ when the `time` is missing.
 ```{r missing_terrain_type_analysis1}
 trail |>
   filter(is.na(terrain_type_roads)) |>
-  select(race_id, terrain_type_roads, time) |>
-  as.data.frame()
-
-trail |>
-  filter(is.na(terrain_type_tracks)) |>
-  select(race_id, terrain_type_tracks, time) |>
-  as.data.frame()
-
-trail |>
-  filter(is.na(terrain_type_paths)) |>
-  select(race_id, terrain_type_paths, time) |>
+  select(race_id, terrain_type_roads, terrain_type_tracks, terrain_type_paths,
+         time) |>
   as.data.frame()
 ```
 
 So we can safely drop these rows, also considering the low number of
 missing values.
 
-### Elevation max, min, avg
+### Elevation max, min, avg and longest ascent, descent
 
 ```{r missing_elevation_max_count, include=FALSE}
 num_elevation_max_missing <- trail |>
@@ -549,14 +555,21 @@ num_elevation_avg_missing <- trail |>
   filter(is.na(elevation_avg)) |>
   nrow() |>
   scales::comma()
+
+num_longest_ascent_missing <- trail |>
+  filter(is.na(longest_ascent)) |>
+  nrow() |>
+  scales::comma()
+
+num_longest_descent_missing <- trail |>
+  filter(is.na(longest_descent)) |>
+  nrow() |>
+  scales::comma()
 ```
 
-There are `r num_elevation_max_missing`/`r num_rows` missing values in the
-`elevation_max` predictor, `r num_elevation_min_missing`/`r num_rows`
-missing values in the `elevation_min` predictor, and
-`r num_elevation_avg_missing`/`r num_rows` missing values in the
-`elevation_avg` predictor.
-
+The `elevation_max`, `elevation_min`, `elevation_avg`, `longest_ascent`,
+and `longest_descent` predictors are mostly missing for the same samples,
+and are about `r num_elevation_max_missing`/`r num_rows` missing values.
 The number of missing values is pretty high. The reason is that these
 information where not reported by the race organizers directly, but they
 were provided by another site that required the race organizers to
@@ -565,22 +578,24 @@ upload a gps file of the race.
 ```{r missing_elevation_analysis1}
 trail |>
   filter(is.na(elevation_max) | is.na(elevation_min) | is.na(elevation_avg)) |>
-  select(race_id, elevation_max, elevation_min, elevation_avg, time) |>
+  select(race_id, elevation_max, elevation_min, elevation_avg,
+         longest_ascent, longest_descent, time) |>
   sample_n(10) |>
   as.data.frame()
 ```
 
-And here the histogram and boxplot of the time for the missing
-and not missing values:
+To better understand the randomness of the missing values, we can plot
+the distribution of the missing values over time, and the distribution
+of the time for the missing and not missing values.
 
 ```{r missing_elevation_analysis2}
-# histogram of time by missing elevation_max
+# histogram of date by missing elevation_max
 trail |>
-  ggplot(aes(x = time, fill = is.na(elevation_max))) +
-  geom_histogram(bins = 30, na.rm = TRUE) +
+  ggplot(aes(x = date, fill = is.na(elevation_max))) +
+  geom_histogram(bins = 50, na.rm = TRUE) +
   scale_y_continuous(labels = scales::comma) +
-  labs(x = "Time (h)", y = "Count",
-       title = "Histogram of time by missing elevation_max",
+  labs(x = "Date", y = "Count",
+       title = "Distribution of missing values over time",
        fill = "Missing elevation_max")
 
 # boxplot of time by missing elevation_max
@@ -590,17 +605,12 @@ trail |>
   ggplot(aes(x = is.na(elevation_max), y = avg_time)) +
   geom_boxplot(na.rm = TRUE) +
   labs(x = "Missing elevation_max", y = "Time (h)",
-       title = "Boxplot of time by missing elevation_max")
+       title = "Boxplot of time by missing elevation")
 ```
 
-From the plots above there seems not to be any difference in the distribution
-of the time for the missing and not missing values of `elevation_max`.
-
-TODO above (check what I've written) + need min and avg ???
-
-TODO: likely same for longest_*
-
----
+From the plots above we can see that in proportion there are more missing
+values for the older races, but there seems not to be any difference in the
+distribution of the time for the missing and not missing values.
 
 ### Weather
 
@@ -631,14 +641,15 @@ trail |>
 And here the histogram and boxplot of the time for the missing
 and not missing values:
 
-```{r missing_weather_analysis2}
-# histogram of time by missing weather_code
+```{r missing_weather_analysis2, fig.width=10, fig.height=6}
+# histogram of date by missing weather
 trail |>
-  ggplot(aes(x = time, fill = is.na(weather_code))) +
-  geom_histogram(bins = 30, na.rm = TRUE) +
+  ggplot(aes(x = date, fill = is.na(weather_code))) +
+  geom_histogram(bins = 50, na.rm = TRUE) +
   scale_y_continuous(labels = scales::comma) +
-  labs(x = "Time (h)", y = "Count",
-       title = "Histogram of time by missing weather_code")
+  labs(x = "Date", y = "Count",
+       title = "Distribution of missing values over time",
+       fill = "Missing weather")
 
 # boxplot of time by missing weather
 trail |>
@@ -654,8 +665,6 @@ From the plots above there seems not to be any difference in the distribution
 of the time for the missing and not missing values of weather information.
 
 ### Runner information
-
-TODO: age, gender, nationality
 
 ```{r missing_runner_count, include=FALSE}
 num_age_missing <- trail |>
@@ -678,28 +687,71 @@ There are `r num_age_missing`/`r num_rows` missing values in the
 `age` predictor, `r num_gender_missing`/`r num_rows` missing values in the
 `gender` predictor, and `r num_nationality_missing`/`r num_rows` missing
 values in the `nationality` predictor.
-Many of these missing values are due to the fact that the information
-reported were either not complete, or not reasonable (eg. age > 120).
 
-TODO
+Many of these missing values are due to the fact that the ranking is missing,
+as explained in the `time` section.
+And other are due to the fact that the ranking is missing,
+as explained in the `time` section.
+And others are due to the fact that the information reported were either
+not complete, or not reasonable (eg. age > 120).
 
 ```{r missing_runner_analysis1}
+trail |>
+  filter(is.na(age)) |>
+  select(race_id, age, time) |>
+  sample_n(10) |>
+  as.data.frame()
 
+trail |>
+  filter(is.na(gender)) |>
+  select(race_id, gender, time) |>
+  sample_n(10) |>
+  as.data.frame()
+
+trail |>
+  filter(is.na(nationality)) |>
+  select(race_id, nationality, time) |>
+  sample_n(10) |>
+  as.data.frame()
 ```
 
+As you can see most of the times the missing values of gender and nationality
+correspond with missing values for `time`.
 
-```{r knitr_end, cache=FALSE}
-knitr::knit_exit()
+And here there are the boxplots of the time for the missing
+and not missing values:
+
+```{r missing_runner_analysis2, fig.width=12, fig.height=6}
+p1 <- trail |>
+  ggplot(aes(x = is.na(age), y = time)) +
+  geom_boxplot(na.rm = TRUE) +
+  labs(x = "Missing age", y = "Time (h)",
+       title = "Boxplot of time by missing age")
+
+p2 <- trail |>
+  ggplot(aes(x = is.na(gender), y = time)) +
+  geom_boxplot(na.rm = TRUE) +
+  labs(x = "Missing gender", y = "Time (h)",
+       title = "Boxplot of time by missing gender")
+
+p3 <- trail |>
+  ggplot(aes(x = is.na(nationality), y = time)) +
+  geom_boxplot(na.rm = TRUE) +
+  labs(x = "Missing nationality", y = "Time (h)",
+       title = "Boxplot of time by missing nationality")
+
+p1 + p2 + p3
 ```
 
-TODO:
-In absence of better things to do, we can drop these rows, knowing that
-we may be injecting some bias in the analysis.
+### Drop missing values
 
-We can proceed to drop the missing values.
+The missing at random hypotesis seems to hold for most of the variables,
+but the inspection could be improved.
+We will proceed to drop the missing values, knowing that we may be
+injecting some bias in the analysis.
 
 ```{r drop_na}
-# select useful columns
+# select useful columns and drop NAs
 trail <- trail |>
   select(race_id, distance, elevation_gain, elevation_loss, terrain_type_paths,
          terrain_type_tracks, terrain_type_roads, elevation_max, elevation_min,
@@ -885,9 +937,9 @@ trail |>
 
 # log(time) ~ log(distance):runner_continent
 trail |>
-  sample_frac(1) |>
+  sample_frac(0.3) |>
   ggplot(aes(x = log(distance), y = log(time), colour = runner_continent)) +
-  geom_point(alpha = 0.5) +
+  geom_point(alpha = 0.1) +
   geom_smooth(method = "lm", formula = y ~ x, se = FALSE) +
   labs(x = "log(distance)", y = "log(time)",
        title = "log(time) ~ log(distance):runner_continent")
@@ -919,7 +971,7 @@ formula_full <- with(trail, log(time) ~ .
                             - nationality
                             + log(distance) + I(log(distance)^3)
                             + I(distance^2)
-                            + log(elevation_gain) + I(log(elevation_gain)^3)
+                            + log1p(elevation_gain) + I(log1p(elevation_gain)^3)
                             + I(elevation_gain^2)
                             + terrain_type : log(distance)
                             + gender : log(distance))
