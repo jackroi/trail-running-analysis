@@ -257,6 +257,7 @@ types:
 * `weather_code` is a factor
 
 ```{r load_data, cache.lazy = FALSE}
+# load main dataset
 trail_clean <- read.csv("data/trail-clean.csv",
                         stringsAsFactors = FALSE,
                         na.strings = c(""))
@@ -265,6 +266,12 @@ trail_clean <- read.csv("data/trail-clean.csv",
 trail_clean$date <- as.Date(trail_clean$date, "%Y-%m-%d")
 trail_clean$gender <- as.factor(trail_clean$gender)
 trail_clean$weather_code <- as.factor(trail_clean$weather_code)
+
+# load nations data (nation -> continent)
+nations <- read.csv("data/nations.csv",
+                    stringsAsFactors = TRUE,
+                    na.strings = c(""),
+                    row.names = "nation")
 ```
 
 A quick look at the data, to see if everything is ok.
@@ -792,7 +799,7 @@ computation.
 ```{r sample}
 # work on a fraction of the data
 trail <- trail |>
-  sample_frac(0.1)
+  sample_frac(0.08)
 
 # new dataset size
 dim(trail)
@@ -800,30 +807,71 @@ dim(trail)
 
 ## Pre analysis
 
-Before starting the actual analysis, we can add some variables to the dataset
-that might be useful for the modeling.
-And also fix some problems with multicollinearity.
+Before starting the actual analysis, we can fix some problems with
+multicollinearity and add some variables to the dataset that might be
+useful for the modeling.
 
-* **Elevation gain** and **elevation loss** are highly correlated. To avoid
-  multicollinearity, I'll drop the elevation loss, and add a new predictor
+The following heatmap shows the correlation between the predictors.
+
+```{r data_corr1, fig.width=12, fig.height=12}
+trail |>
+  select(-race_id, -gender, -nationality, -weather_code) |>
+  relocate(time, .after = last_col()) |>
+  ggcorr(label = TRUE, hjust = 0.85, size = 3, layout.exp = 2)
+```
+
+From the previous plot and from the knowledge of the dataset, we can
+take the following decisions:
+
+1. **Elevation gain** and **elevation loss** are highly correlated. To avoid
+  multicollinearity, we can drop the elevation loss, and add a new predictor
   `elevation_change = elevation_gain - elevation_loss`, to capture the
   information of both variables.
-* The **terrain type** predictors are by construction perfectly multicollinear,
-  so I'll drop one of them. Moreover, I'll create a new categorical version
-  of this variable, with 4 levels: `road`, `path`, `track`, `mixed`.
-* The **nationality** variable has many levels. A good idea may be to group
+2. **Elevation max**, **elevation mean**, and **Elevation min** are highly
+  correlated between them. We can drop `elevation_min` and `elevation_avg`,
+  and keep only `elevation_max`. Moreover, we can create a new predictor
+  `elevation_delta = elevation_max - elevation_min`, to try to capture
+  potentially lost information.
+3. The **temperature** related predictors have a high correlation between them.
+  We can drop `temperature_min` and `temperature_mean`, and keep only
+  `temperature_max`. Moreover, we can create a new predictor
+  `temperature_delta = temperature_max - temperature_min`, to capture part
+  of the lost information.
+4. The **terrain type** predictors (`terrain_type_roads`, `terrain_type_tracks`,
+  `terrain_type_paths`) are by construction perfectly multicollinear,
+  so we can drop one of them. Since `terrain_type_tracks` is highly correlated
+  with `terrain_type_paths`, and `terrain_type_roads` is not correlated
+  with `terrain_type_tracks`, we can drop `terrain_type_paths`.
+  Moreover, we can create a new categorical version of this variable,
+  with 4 levels: `road`, `path`, `track`, `mixed`, to indicate which
+  is the most common terrain type of the race.
+5. The **nationality** variable has many levels
+  (`r length(unique(trail_clean$nationality))`). A good idea may be to group
   them by continent.
-* The **weather code** variable is a categorical variable, but it has many
-  levels, and some of them are very similar or very rare.
-  A good idea may be to group them by weather conditions: `good`, `light_prec`,
-  `moderate_prec`, `heavy_prec`. However I expect that this variable will
-  have some large overlap with the `temperature_*` and `rain_sum` variables.
-* TODO: elevation ~ distance residuals
+6. The **weather code** variable is a categorical variable, but it has many
+  levels (`r length(unique(trail_clean$weather_code))`), and some of them are
+  very similar or very rare. A good idea may be to group them by weather
+  conditions: `good`, `light_prec`, `moderate_prec`, `heavy_prec`. However
+  we can expect that this variable will have some large overlap with the
+  `temperature_*` and `rain_sum` variables.
+7. **Elevation gain** and **distance** are highly correlated, and it's
+  expected for trail running races. An interesting way of capture more
+  information from these variables is to create a new predictor
+  `elevation_gain_res = elevation_gain - f(distance)`, where `f` is a
+  function that tries to capture the relationship between the two variables.
+  This could be useful to capture the fact that the elevation gain is
+  above or below the expected value for a given distance.
+  In particular we can try to fit a generalized additive model (GAM)
+  using a spline function to predict the log of the elevation gain,
+  and then use the residuals of the model as the new predictor.
 
 
 TODO: (
   could try to transform to categorical variables:
   mostly_road, mostly_path, mostly_track, mixed
+
+  ?? elevation_gain_per_km: in practice you normalize the elevation gain
+  depending on the length of the race
 
   boxplot not bad
 )
@@ -841,12 +889,6 @@ TODO: (
   (may be a complex interaction for a simple linear model)
 )
 
-```{r load_continents}
-nations <- read.csv("data/nations.csv",
-                    stringsAsFactors = TRUE,
-                    na.strings = c(""),
-                    row.names = "nation")
-```
 
 We can fit a simple linear model
 
@@ -873,87 +915,78 @@ elev_test <- trail_test |>
   distinct(race_id, .keep_all = TRUE) |>
   select(distance, elevation_gain)
 
-# elev_mod <- lm(I(elevation_gain + 1) ~ distance, data = elev_train)
-# elev_mod2 <- lm(log1p(elevation_gain) ~ log(distance), data = elev_train)
-# elev_mod3 <- lm(I(elevation_gain + 1) ~ log(distance), data = elev_train)
+elev_mod <- gam(log1p(elevation_gain) ~ s(distance), data = elev_train)
 
-# elev_mod4 <- gam(elevation_gain ~ s(distance), data = elev_train)
-elev_mod5 <- gam(log1p(elevation_gain) ~ s(distance), data = elev_train)
-# elev_mod6 <- gam(elevation_gain ~ s(log(distance)), data = elev_train)
-# elev_mod7 <- gam(sqrt(elevation_gain) ~ s(distance), data = elev_train)
-
-# elev_mod8 <- lm(sqrt(elevation_gain) ~ distance
-#                                        + I(distance^2)
-#                                        + I(distance^3),
-#                 data = elev_train)
-
-
-# powerTransform(elev_mod)
-# powerTransform(elev_mod3)
-
+# TODO: vif, plot, summary, etc.
 # summary(elev_mod)
-# summary(elev_mod2)
-
 # ggResidualPlots(elev_mod)
 # gg_qqplot(elev_mod)
-
-# ggResidualPlots(elev_mod2)
-# gg_qqplot(elev_mod2)
-
-#
-# plot(elev_mod4, terms = "s(distance)", se = TRUE)
-# plot(elev_mod5, terms = "s(distance)", se = TRUE)
-# plot(elev_mod6, terms = "s(log(distance))", se = TRUE)
-# plot(elev_mod7, terms = "s(distance)", se = TRUE)
-
-
-# summary(elev_mod5)
-# summary(elev_mod7)
-# summary(elev_mod8)
-
-# ggResidualPlots(elev_mod8)
-# gg_qqplot(elev_mod8)
-
-
-# y <- elev_test$elevation_gain + 1
-# y_hat <- (predict(elev_mod8, elev_test))^2 + 1
-# list(mse = mse(y, y_hat),
-#      rmse = rmse(y, y_hat),
-#      mae = mae(y, y_hat),
-#      mape = mape(y, y_hat))
-
-trail$elevation_gain_res <- log1p(trail$elevation_gain) -
-  predict(elev_mod5, trail)
-trail_test$elevation_gain_res <- log1p(trail_test$elevation_gain) -
-  predict(elev_mod5, trail_test)
+# plot(elev_mod, terms = "s(distance)", se = TRUE)
 ```
 
 TODO: note that this step drops na values
+write that just a few rows are dropped (no analysis needed)
 
-```{r analysis0}
-trail <- trail |>
-  mutate(elevation_change = elevation_gain - elevation_loss) |>
-  mutate(terrain_type = as.factor(case_when(
-    terrain_type_roads >= 0.75 ~ "road",
-    terrain_type_paths >= 0.75 ~ "path",
-    terrain_type_tracks >= 0.75 ~ "track",
-    .default = "mixed"
-  ))) |>
-  mutate(weather = as.factor(case_match(
-    as.character(weather_code),
-    c("0", "1", "2", "3") ~ "good",
-    c("45", "48", "51", "53", "55", "56", "71") ~ "light_prec",
-    c("57", "61", "63", "66", "73") ~ "moderate_prec",
-    c("65", "67", "75", "77", "80", "81",
-      "82", "85", "86", "95", "96", "99") ~ "heavy_prec",
-  ))) |>
-  mutate(runner_continent = nations[nationality, "continent"]) |>
-  mutate(terrain_type = relevel(terrain_type, ref = "mixed"),
-         gender = relevel(gender, ref = "M"),
-         weather = relevel(weather, ref = "good"),
-         runner_continent = relevel(runner_continent, ref = "Europe")) |>
-  select(-elevation_loss, -terrain_type_roads) |>
-  na.omit()
+```{r transform_dataset_function}
+transform_dataset <- function(df, elev_gain_mod, nations) {
+  df <- df |>
+    # 1. add elevation_change and drop elevation_loss
+    mutate(elevation_change = elevation_gain - elevation_loss) |>
+    select(-elevation_loss) |>
+
+    # 2. add elevation_delta and drop elevation_min and elevation_avg
+    mutate(elevation_delta = elevation_max - elevation_min) |>
+    select(-elevation_min, -elevation_avg) |>
+
+    # 3. add temperature_delta and drop temperature_min and temperature_mean
+    mutate(temperature_delta = temperature_max - temperature_min) |>
+    select(-temperature_min, -temperature_mean) |>
+
+    # 4. add terrain_type categorical variable and drop terrain_type_paths
+    mutate(terrain_type = as.factor(case_when(
+      terrain_type_roads >= 0.75 ~ "road",
+      terrain_type_paths >= 0.75 ~ "path",
+      terrain_type_tracks >= 0.75 ~ "track",
+      .default = "mixed"
+    ))) |>
+    mutate(terrain_type = relevel(terrain_type, ref = "mixed")) |>
+    select(-terrain_type_paths) |>
+
+    # 5. group nations by continent
+    mutate(runner_continent = nations[nationality, "continent"]) |>
+    mutate(runner_continent = relevel(runner_continent, ref = "Europe")) |>
+    select(-nationality) |>
+
+    # 6. group weather_code by weather
+    mutate(weather = as.factor(case_match(
+      as.character(weather_code),
+      c("0", "1", "2", "3") ~ "good",
+      c("45", "48", "51", "53", "55", "56", "71") ~ "light_prec",
+      c("57", "61", "63", "66", "73") ~ "moderate_prec",
+      c("65", "67", "75", "77", "80", "81",
+        "82", "85", "86", "95", "96", "99") ~ "heavy_prec",
+    ))) |>
+    mutate(weather = relevel(weather, ref = "good")) |>
+    select(-weather_code) |>
+
+    # 7. add elevation_gain_res
+    mutate(elevation_gain_res = log1p(elevation_gain)
+      - predict(elev_gain_mod, data.frame(distance = distance))
+    ) |>
+
+    # relevel other categorical variables
+    mutate(gender = relevel(gender, ref = "M")) |>
+
+    # drop NAs due to unknown nationality code
+    na.omit()
+
+  return(df)
+}
+```
+
+```{r transform_dataset}
+trail <- transform_dataset(trail, elev_mod, nations)
+trail_test <- transform_dataset(trail_test, elev_mod, nations)
 ```
 
 ## Data visualization
@@ -970,11 +1003,13 @@ the data.
 #           upper = list(continuous = wrap(ggally_cor, stars = FALSE)))
 ```
 
+We can check again the correlation between the variables.
 
 ```{r data_corr, fig.width=12, fig.height=12}
 trail |>
-  select(-race_id, -gender, -nationality, -weather_code) |>
-  ggcorr(label = TRUE, hjust = .85, size = 3, layout.exp = 2)
+  select(-race_id, -terrain_type, -gender, -weather) |>
+  relocate(time, .after = last_col()) |>
+  ggcorr(label = TRUE, hjust = 0.85, size = 3, layout.exp = 2)
 ```
 
 ```{r eda, fig.width=12, fig.height=10}
@@ -1075,18 +1110,16 @@ formula_full <- with(trail, log(time) ~ distance
                                       + I(elevation_gain^2)
                                       + elevation_change
                                       + elevation_gain_res
-                                      + terrain_type_paths
+                                      + terrain_type_roads
                                       + terrain_type_tracks
                                       + terrain_type
                                       + elevation_max
-                                      + elevation_min
-                                      + elevation_avg
+                                      + elevation_delta
                                       + longest_ascent
                                       + longest_descent
                                       + weather
                                       + temperature_max
-                                      + temperature_min
-                                      + temperature_mean
+                                      + temperature_delta
                                       + rain_sum
                                       + wind_speed_max
                                       + age
@@ -1094,7 +1127,6 @@ formula_full <- with(trail, log(time) ~ distance
                                       + runner_continent
                                       + terrain_type : log(distance)
                                       + gender : log(distance))
-
 ```
 
 ### Best subset selection
@@ -1135,10 +1167,14 @@ best.bic <- which.min(reg_summary$bic)
 points(best.bic, reg_summary$bic[best.bic], col = "red", cex = 2, pch = 20)
 ```
 
+```{r best_subset_plot2}
+coef(regfit_full, best.bic)
+```
+
 ### Stepwise selection
 
 ```{r stepwise}
-regfit_bdir <- regsubsets(formula_full, data = trail, method = "seqrep")
+regfit_bdir <- regsubsets(formula_full, data = trail, nvmax = 15, method = "seqrep")
 reg_summary <- summary(regfit_bdir)
 reg_summary
 ```
@@ -1245,29 +1281,29 @@ gg_pathplot(cv_lasso)
 ## Test error
 
 ```{r test__fix_data}
-trail_test <- trail_test |>
-  mutate(elevation_change = elevation_gain - elevation_loss) |>
-  mutate(terrain_type = as.factor(case_when(
-    terrain_type_roads >= 0.75 ~ "road",
-    terrain_type_paths >= 0.75 ~ "path",
-    terrain_type_tracks >= 0.75 ~ "track",
-    .default = "mixed"
-  ))) |>
-  mutate(weather = as.factor(case_match(
-    as.character(weather_code),
-    c("0", "1", "2", "3") ~ "good",
-    c("45", "48", "51", "53", "55", "56", "71") ~ "light_prec",
-    c("57", "61", "63", "66", "73") ~ "moderate_prec",
-    c("65", "67", "75", "77", "80", "81",
-      "82", "85", "86", "95", "96", "99") ~ "heavy_prec",
-  ))) |>
-  mutate(runner_continent = nations[nationality, "continent"]) |>
-  mutate(terrain_type = relevel(terrain_type, ref = "mixed"),
-         gender = relevel(gender, ref = "M"),
-         weather = relevel(weather, ref = "good"),
-         runner_continent = relevel(runner_continent, ref = "Europe")) |>
-  select(-elevation_loss, -terrain_type_roads) |>
-  na.omit()
+# trail_test <- trail_test |>
+#   mutate(elevation_change = elevation_gain - elevation_loss) |>
+#   mutate(terrain_type = as.factor(case_when(
+#     terrain_type_roads >= 0.75 ~ "road",
+#     terrain_type_paths >= 0.75 ~ "path",
+#     terrain_type_tracks >= 0.75 ~ "track",
+#     .default = "mixed"
+#   ))) |>
+#   mutate(weather = as.factor(case_match(
+#     as.character(weather_code),
+#     c("0", "1", "2", "3") ~ "good",
+#     c("45", "48", "51", "53", "55", "56", "71") ~ "light_prec",
+#     c("57", "61", "63", "66", "73") ~ "moderate_prec",
+#     c("65", "67", "75", "77", "80", "81",
+#       "82", "85", "86", "95", "96", "99") ~ "heavy_prec",
+#   ))) |>
+#   mutate(runner_continent = nations[nationality, "continent"]) |>
+#   mutate(terrain_type = relevel(terrain_type, ref = "mixed"),
+#          gender = relevel(gender, ref = "M"),
+#          weather = relevel(weather, ref = "good"),
+#          runner_continent = relevel(runner_continent, ref = "Europe")) |>
+#   select(-elevation_loss, -terrain_type_roads) |>
+#   na.omit()
 ```
 
 ```{r test_error}
@@ -1324,3 +1360,7 @@ ggplot(mapping = aes(x = y, y = y_hat)) +
   labs(x = "True time", y = "Predicted time",
        title = "Predicted vs true time")
 ```
+
+
+## Example usage
+
