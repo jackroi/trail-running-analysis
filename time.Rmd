@@ -433,7 +433,7 @@ gg_qqplot(mod15)
 ```
 
 
-```{r analysis18, fig.width=12, fig.height=16}
+```{r analysis19, fig.width=12, fig.height=16}
 # good for v2
 mod16 <- lm(log(time) ~ log(distance) + elevation_gain + I(elevation_gain^2)
                         + age + gender + longest_ascent + elevation_avg
@@ -446,7 +446,7 @@ gg_qqplot(mod16)
 
 TODO: likely check anyway influent points even if not over 0.5
 
-```{r analysis19, fig.width=12, fig.height=16}
+```{r analysis20, fig.width=12, fig.height=16}
 trail2 <- trail |>
   mutate(weather_code2 = as.numeric(weather_code)) |>
   mutate(weather = case_when(
