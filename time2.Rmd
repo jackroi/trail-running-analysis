@@ -818,6 +818,7 @@ And also fix some problems with multicollinearity.
   A good idea may be to group them by weather conditions: `good`, `light_prec`,
   `moderate_prec`, `heavy_prec`. However I expect that this variable will
   have some large overlap with the `temperature_*` and `rain_sum` variables.
+* TODO: elevation ~ distance residuals
 
 
 TODO: (
@@ -845,6 +846,86 @@ nations <- read.csv("data/nations.csv",
                     stringsAsFactors = TRUE,
                     na.strings = c(""),
                     row.names = "nation")
+```
+
+We can fit a simple linear model
+
+TODO: fit only on the races, not on the whole trail dataset
+otherwise you weight more distance with more participants
+
+```{r libs_temp}
+library(gam)
+```
+
+```{r elevation_gain_residuals}
+# trail |>
+#   ggplot(aes(x = log(distance), y = log1p(elevation_gain))) +
+#   geom_point(alpha = 0.5) +
+#   geom_smooth(method = "gam", se = TRUE) +
+#   labs(x = "Distance", y = "Elevation gain",
+#        title = "Elevation gain ~ Distance")
+
+elev_train <- trail |>
+  distinct(race_id, .keep_all = TRUE) |>
+  select(distance, elevation_gain)
+
+elev_test <- trail_test |>
+  distinct(race_id, .keep_all = TRUE) |>
+  select(distance, elevation_gain)
+
+# elev_mod <- lm(I(elevation_gain + 1) ~ distance, data = elev_train)
+# elev_mod2 <- lm(log1p(elevation_gain) ~ log(distance), data = elev_train)
+# elev_mod3 <- lm(I(elevation_gain + 1) ~ log(distance), data = elev_train)
+
+# elev_mod4 <- gam(elevation_gain ~ s(distance), data = elev_train)
+elev_mod5 <- gam(log1p(elevation_gain) ~ s(distance), data = elev_train)
+# elev_mod6 <- gam(elevation_gain ~ s(log(distance)), data = elev_train)
+# elev_mod7 <- gam(sqrt(elevation_gain) ~ s(distance), data = elev_train)
+
+# elev_mod8 <- lm(sqrt(elevation_gain) ~ distance
+#                                        + I(distance^2)
+#                                        + I(distance^3),
+#                 data = elev_train)
+
+
+# powerTransform(elev_mod)
+# powerTransform(elev_mod3)
+
+# summary(elev_mod)
+# summary(elev_mod2)
+
+# ggResidualPlots(elev_mod)
+# gg_qqplot(elev_mod)
+
+# ggResidualPlots(elev_mod2)
+# gg_qqplot(elev_mod2)
+
+#
+# plot(elev_mod4, terms = "s(distance)", se = TRUE)
+# plot(elev_mod5, terms = "s(distance)", se = TRUE)
+# plot(elev_mod6, terms = "s(log(distance))", se = TRUE)
+# plot(elev_mod7, terms = "s(distance)", se = TRUE)
+
+
+# summary(elev_mod5)
+# summary(elev_mod7)
+# summary(elev_mod8)
+
+# ggResidualPlots(elev_mod8)
+# gg_qqplot(elev_mod8)
+
+
+# y <- elev_test$elevation_gain + 1
+# y_hat <- (predict(elev_mod8, elev_test))^2 + 1
+# list(mse = mse(y, y_hat),
+#      rmse = rmse(y, y_hat),
+#      mae = mae(y, y_hat),
+#      mape = mape(y, y_hat))
+
+trail$elevation_gain_res <- log1p(trail$elevation_gain) -
+  predict(elev_mod5, trail)
+trail_test$elevation_gain_res <- log1p(trail_test$elevation_gain) -
+  predict(elev_mod5, trail_test)
 ```
 
 TODO: note that this step drops na values
@@ -898,51 +979,60 @@ trail |>
 
 ```{r eda, fig.width=12, fig.height=10}
 # TODO: use larger sample
+# trail |>
+#   sample_frac(0.1) |>
+#   mutate(log_distance = log(distance),
+#          distance_squared = distance^2,
+#          distance_squared = sqrt(distance),
+#          log_elevation_gain = log(elevation_gain)) |>
+#   plot_relationships("time")
+
+# # TODO: plot some interactions
+
+# # log(time) ~ log(distance):gender
+# trail |>
+#   sample_frac(0.1) |>
+#   ggplot(aes(x = log(distance), y = log(time), colour = gender)) +
+#   geom_point(alpha = 0.5) +
+#   geom_smooth(method = "lm", formula = y ~ x, se = FALSE) +
+#   labs(x = "log(distance)", y = "log(time)",
+#        title = "log(time) ~ log(distance):gender")
+
+# # log(time) ~ log(distance):terrain_type
+# trail |>
+#   sample_frac(0.1) |>
+#   ggplot(aes(x = log(distance), y = log(time), colour = terrain_type)) +
+#   geom_point(alpha = 0.5) +
+#   geom_smooth(method = "lm", formula = y ~ x, se = FALSE) +
+#   labs(x = "log(distance)", y = "log(time)",
+#        title = "log(time) ~ log(distance):terrain_type")
+
+# # log(time) ~ log(distance):weather
+# trail |>
+#   sample_frac(0.1) |>
+#   ggplot(aes(x = log(distance), y = log(time), colour = weather)) +
+#   geom_point(alpha = 0.5) +
+#   geom_smooth(method = "lm", formula = y ~ x, se = FALSE) +
+#   labs(x = "log(distance)", y = "log(time)",
+#        title = "log(time) ~ log(distance):weather")
+
+# # log(time) ~ log(distance):runner_continent
+# trail |>
+#   sample_frac(0.3) |>
+#   ggplot(aes(x = log(distance), y = log(time), colour = runner_continent)) +
+#   geom_point(alpha = 0.1) +
+#   geom_smooth(method = "lm", formula = y ~ x, se = FALSE) +
+#   labs(x = "log(distance)", y = "log(time)",
+#        title = "log(time) ~ log(distance):runner_continent")
+
+# log(time) ~ elevation_gain_res
 trail |>
   sample_frac(0.1) |>
-  mutate(log_distance = log(distance),
-         distance_squared = distance^2,
-         distance_squared = sqrt(distance),
-         log_elevation_gain = log(elevation_gain)) |>
-  plot_relationships("time")
-
-# TODO: plot some interactions
-
-# log(time) ~ log(distance):gender
-trail |>
-  sample_frac(0.1) |>
-  ggplot(aes(x = log(distance), y = log(time), colour = gender)) +
+  ggplot(aes(x = elevation_gain_res, y = log(time))) +
   geom_point(alpha = 0.5) +
   geom_smooth(method = "lm", formula = y ~ x, se = FALSE) +
-  labs(x = "log(distance)", y = "log(time)",
-       title = "log(time) ~ log(distance):gender")
-
-# log(time) ~ log(distance):terrain_type
-trail |>
-  sample_frac(0.1) |>
-  ggplot(aes(x = log(distance), y = log(time), colour = terrain_type)) +
-  geom_point(alpha = 0.5) +
-  geom_smooth(method = "lm", formula = y ~ x, se = FALSE) +
-  labs(x = "log(distance)", y = "log(time)",
-       title = "log(time) ~ log(distance):terrain_type")
-
-# log(time) ~ log(distance):weather
-trail |>
-  sample_frac(0.1) |>
-  ggplot(aes(x = log(distance), y = log(time), colour = weather)) +
-  geom_point(alpha = 0.5) +
-  geom_smooth(method = "lm", formula = y ~ x, se = FALSE) +
-  labs(x = "log(distance)", y = "log(time)",
-       title = "log(time) ~ log(distance):weather")
-
-# log(time) ~ log(distance):runner_continent
-trail |>
-  sample_frac(0.3) |>
-  ggplot(aes(x = log(distance), y = log(time), colour = runner_continent)) +
-  geom_point(alpha = 0.1) +
-  geom_smooth(method = "lm", formula = y ~ x, se = FALSE) +
-  labs(x = "log(distance)", y = "log(time)",
-       title = "log(time) ~ log(distance):runner_continent")
+  labs(x = "Elevation gain residuals", y = "log(time)",
+       title = "log(time) ~ elevation_gain_res")
 ```
 
 
@@ -963,18 +1053,48 @@ TODO: eda on log(time) for all the variables
 
 ```{r formula}
 formula_null <- with(trail, log(time) ~ 1)
-formula_full <- with(trail, log(time) ~ .
-                            - race_id
-                            - terrain_type_tracks
-                            - terrain_type_paths
-                            - weather_code
-                            - nationality
-                            + log(distance) + I(log(distance)^3)
-                            + I(distance^2)
-                            + log1p(elevation_gain) + I(log1p(elevation_gain)^3)
-                            + I(elevation_gain^2)
-                            + terrain_type : log(distance)
-                            + gender : log(distance))
+# formula_full <- with(trail, log(time) ~ .
+#                             - race_id
+#                             - terrain_type_tracks
+#                             - terrain_type_paths
+#                             - weather_code
+#                             - nationality
+#                             + log(distance) + I(log(distance)^3)
+#                             + I(distance^2)
+#                             + log1p(elevation_gain) + I(log1p(elevation_gain)^3)
+#                             + I(elevation_gain^2)
+#                             + terrain_type : log(distance)
+#                             + gender : log(distance))
+
+formula_full <- with(trail, log(time) ~ distance
+                                      + I(distance^2)
+                                      + I(distance^3)
+                                      + log(distance)
+                                      + elevation_gain
+                                      + log1p(elevation_gain)
+                                      + I(elevation_gain^2)
+                                      + elevation_change
+                                      + elevation_gain_res
+                                      + terrain_type_paths
+                                      + terrain_type_tracks
+                                      + terrain_type
+                                      + elevation_max
+                                      + elevation_min
+                                      + elevation_avg
+                                      + longest_ascent
+                                      + longest_descent
+                                      + weather
+                                      + temperature_max
+                                      + temperature_min
+                                      + temperature_mean
+                                      + rain_sum
+                                      + wind_speed_max
+                                      + age
+                                      + gender
+                                      + runner_continent
+                                      + terrain_type : log(distance)
+                                      + gender : log(distance))
+
 ```
 
 ### Best subset selection
@@ -1198,11 +1318,9 @@ list(mse = mse(y, y_hat),
 
 
 ```{r plot_pred}
-plot(trail_test$time, exp(predict(cv_lasso, trail_test, s = "lambda.1se")))
-abline(a = 0, b = 1, col = "red")
-```
-
-```{r plot_pred2}
-plot(trail_test$time, exp(predict(cv_lasso, trail_test, s = "lambda.min")))
-abline(a = 0, b = 1, col = "red")
+ggplot(mapping = aes(x = y, y = y_hat)) +
+  geom_point() +
+  geom_abline(intercept = 0, slope = 1, color = "red") +
+  labs(x = "True time", y = "Predicted time",
+       title = "Predicted vs true time")
 ```
