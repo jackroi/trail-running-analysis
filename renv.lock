@@ -664,6 +664,20 @@
       ],
       "Hash": "47b5f30c720c23999b913a1a635cf0bb"
     },
+    "gam": {
+      "Package": "gam",
+      "Version": "1.22-3",
+      "Source": "Repository",
+      "Repository": "RSPM",
+      "Requirements": [
+        "R",
+        "foreach",
+        "methods",
+        "splines",
+        "stats"
+      ],
+      "Hash": "3ff819acc26930ea8d4ebc743ca63618"
+    },
     "generics": {
       "Package": "generics",
       "Version": "0.1.3",
