@@ -13,10 +13,27 @@ output:
 
 ## Introduction
 
-The goal of this analysis is to build a model to predict the finishing time
-of trail running races.
+The main goal of this analysis is to build a model to predict the finishing time
+of trail running races, basing on their characteristics, such as distance,
+elevation gain, weather conditions, etc., and on the runner
+information, like age, gender, and nationality.
 What are the main factors that influence the finishing time? How much do they
 influence it? How accurate can we be in predicting the finishing time?
+
+Similarly we will try to model the finishing time of the winner.
+The average runner and the winner are two different types of runners,
+particularly in important races, so we can expect that the models will
+be different.
+
+Then we will take a look to the `itra_points` variable, that is computed by
+the ITRA association using some algorithm, and try to reverse engineer it,
+to understand how it is computed, and how good it is in predicting the
+time.
+
+Finally, we will focus our attention on the runners without a time,
+that are classified as DNF, that is they either were unable do finish
+(before the time limit), or they were disqualified. We will try to
+understand if we can predict the number of DNFs.
 
 ```{r setup, include=FALSE, cache=FALSE}
 knitr::opts_chunk$set(echo = TRUE, cache = TRUE, cache.lazy = FALSE,
@@ -37,6 +54,10 @@ library(broom)
 library(patchwork)
 library(qqplotr)
 library(glmnetUtils)
+
+library(splines)
+library(effects)
+
 library(mgcv)
 library(car)
 ```
@@ -778,7 +799,7 @@ not useful for the analysis.
 
 ```{r drop_na}
 # select useful columns and drop NAs
-trail <- trail |>
+trail1 <- trail |>
   select(race_id, distance, elevation_gain, elevation_loss, terrain_type_paths,
          terrain_type_tracks, terrain_type_roads, elevation_max, elevation_min,
          elevation_avg, longest_ascent, longest_descent, date,
@@ -790,7 +811,7 @@ trail <- trail |>
 The final size of the whole dataset is:
 
 ```{r final_size}
-dim(trail)
+dim(trail1)
 ```
 
 We can keep apart a fraction of the data to use as test set. This will be
@@ -798,16 +819,16 @@ useful to evaluate the performance of the models on unseen data.
 
 ```{r train_test_split}
 # test set
-trail_test <- trail |>
+trail1_test <- trail1 |>
   sample_frac(0.25)
 
-dim(trail_test)[1]
+dim(trail1_test)[1]
 
 # train set
-trail <- trail |>
-  anti_join(trail_test)
+trail1 <- trail1 |>
+  anti_join(trail1_test)
 
-dim(trail)[1]
+dim(trail1)[1]
 ```
 
 TODO: decide what to do with sample
@@ -817,11 +838,11 @@ computation.
 
 ```{r sample}
 # work on a fraction of the data
-trail <- trail |>
+trail1 <- trail1 |>
   sample_frac(0.03)  # 0.03
 
 # new dataset size
-dim(trail)
+dim(trail1)
 ```
 
 ## Predictor engineering
@@ -833,7 +854,7 @@ useful for the modeling.
 The following heatmap shows the correlation between the predictors.
 
 ```{r data_corr1, fig.width=12, fig.height=12}
-trail |>
+trail1 |>
   select(-race_id, -gender, -nationality, -weather_code, -date, -rank) |>
   relocate(time, .after = last_col()) |>
   ggcorr(label = TRUE, hjust = 0.85, size = 3, layout.exp = 2)
@@ -901,29 +922,48 @@ the same distance-elevation pair (since it contains the results
 of multiple runners for the same race), we need to keep only one of them,
 otherwise we would be weighting more the races with more participants.
 
-```{r elevation_gain_residuals}
-trail |>
-  ggplot(aes(x = log(distance), y = log1p(elevation_gain))) +
+```{r elevation_gain_residuals1, fig.width=10, fig.height=6}
+p1 <- trail1 |>
+  ggplot(aes(x = distance, y = elevation_gain)) +
   geom_point(alpha = 0.5) +
   geom_smooth(method = "gam", se = TRUE) +
   labs(x = "Distance", y = "Elevation gain",
        title = "Elevation gain ~ Distance")
 
-elev_train <- trail |>
+p2 <- trail1 |>
+  ggplot(aes(x = distance, y = log1p(elevation_gain))) +
+  geom_point(alpha = 0.5) +
+  geom_smooth(method = "gam", se = TRUE) +
+  labs(x = "Distance", y = "Log Elevation gain",
+       title = "Log Elevation gain ~ Distance")
+
+p3 <- trail1 |>
+  ggplot(aes(x = log(distance), y = log1p(elevation_gain))) +
+  geom_point(alpha = 0.5) +
+  geom_smooth(method = "gam", se = TRUE) +
+  labs(x = "Log Distance", y = "Log Elevation gain",
+       title = "Log Elevation gain ~ Log Distance")
+
+p1 + p2 + p3
+```
+
+```{r elevation_gain_residuals2}
+elev_train <- trail1 |>
   distinct(race_id, .keep_all = TRUE) |>
   select(distance, elevation_gain)
 
-elev_test <- trail_test |>
+elev_test <- trail1_test |>
   distinct(race_id, .keep_all = TRUE) |>
   select(distance, elevation_gain)
 
-elev_mod <- gam(log1p(elevation_gain) ~ s(distance), data = elev_train)
+elev_mod <- lm(log1p(elevation_gain) ~ ns(distance, df = 8), data = elev_train)
 
 # TODO: vif, plot, summary, etc.
 summary(elev_mod)
 # ggResidualPlots(elev_mod)
 # gg_qqplot(elev_mod)
-plot(elev_mod, terms = "s(distance)", se = TRUE, col = "blue", lwd = 2)
+# plot(elev_mod, shade = TRUE)
+plot(effect("ns(distance, df = 8)", elev_mod))
 ```
 
 ### Transform dataset
@@ -998,24 +1038,25 @@ transform_dataset <- function(df, elev_gain_mod, nations) {
 We transform both the train and test dataset using the previous function.
 
 ```{r transform_dataset}
-trail <- transform_dataset(trail, elev_mod, nations)
-trail_test <- transform_dataset(trail_test, elev_mod, nations)
+trail1 <- transform_dataset(trail1, elev_mod, nations)
+trail1_test <- transform_dataset(trail1_test, elev_mod, nations)
 ```
 
 Here it is the correlation heatmap of the transformed dataset.
 
 ```{r data_corr2, fig.width=12, fig.height=12}
-trail |>
+trail1 |>
   select(-race_id, -terrain_type, -gender, -weather, -date, -rank) |>
   relocate(time, .after = last_col()) |>
   ggcorr(label = TRUE, hjust = 0.85, size = 3, layout.exp = 2)
 ```
 
 ```{r free_memory, include=FALSE, cache=FALSE}
-rm(trail_clean)
-rm(elev_train)
-rm(elev_test)
-gc()
+# TODO
+# rm(trail_clean)
+# rm(elev_train)
+# rm(elev_test)
+# gc()
 ```
 
 ## Data visualization
@@ -1028,7 +1069,7 @@ TODO: decide sample fraction
 
 ```{r eda1, fig.width=10, fig.height=10}
 # plot relationships of race characteristics with time
-trail |>
+trail1 |>
   distinct(race_id, .keep_all = TRUE) |>
   sample_frac(0.2) |>
   select(distance, elevation_gain, elevation_change, elevation_gain_res,
@@ -1048,7 +1089,7 @@ trail |>
   plot_relationships("time")
 
 # plot relationships of runner characteristics with time
-trail |>
+trail1 |>
   sample_frac(0.1) |>
   select(age, gender, runner_continent, time) |>
   plot_relationships("time")
@@ -1058,7 +1099,7 @@ trail |>
 # plot some interactions
 
 # # log(time) ~ log(distance):gender
-trail |>
+trail1 |>
   sample_frac(0.1) |>
   ggplot(aes(x = log(distance), y = log(time), colour = gender)) +
   geom_point(alpha = 0.5) +
@@ -1067,7 +1108,7 @@ trail |>
        title = "log(time) ~ log(distance):gender")
 
 # # log(time) ~ log(distance):terrain_type
-trail |>
+trail1 |>
   sample_frac(0.1) |>
   ggplot(aes(x = log(distance), y = log(time), colour = terrain_type)) +
   geom_point(alpha = 0.5) +
@@ -1076,7 +1117,7 @@ trail |>
        title = "log(time) ~ log(distance):terrain_type")
 
 # # log(time) ~ log(distance):weather
-trail |>
+trail1 |>
   sample_frac(0.1) |>
   ggplot(aes(x = log(distance), y = log(time), colour = weather)) +
   geom_point(alpha = 0.5) +
@@ -1085,7 +1126,7 @@ trail |>
        title = "log(time) ~ log(distance):weather")
 
 # # log(time) ~ log(distance):runner_continent
-trail |>
+trail1 |>
   sample_frac(0.3) |>
   ggplot(aes(x = log(distance), y = log(time), colour = runner_continent)) +
   geom_point(alpha = 0.1) +
@@ -1129,36 +1170,59 @@ TODO try
 TODO: eda on log(time) for all the variables
 
 ```{r formula}
-formula_null <- with(trail, log(time) ~ 1)
+formula_null <- with(trail1, log(time) ~ 1)
 
-formula_full <- with(trail, log(time) ~ distance
-                                      + I(distance^2)
-                                      + I(distance^3)
-                                      + log(distance)
-                                      + elevation_gain
-                                      + log1p(elevation_gain)
-                                      + I(elevation_gain^2)
-                                      + elevation_change
-                                      + elevation_gain_res
-                                      + terrain_type_roads
-                                      + terrain_type_tracks
-                                      + terrain_type
-                                      + elevation_max
-                                      + elevation_delta
-                                      + longest_ascent
-                                      + longest_descent
-                                      + weather
-                                      + temperature_max
-                                      + temperature_delta
-                                      + rain_sum
-                                      + log1p(rain_sum)
-                                      + wind_speed_max
-                                      + age
-                                      + gender
-                                      + runner_continent
-                                      + terrain_type : log(distance)
-                                      + gender : log(distance)
-                                      + runner_continent : log(distance))
+formula_full <- with(trail1, log(time) ~ distance
+                                       + I(distance^2)
+                                       + I(distance^3)
+                                       + log(distance)
+                                       + elevation_gain
+                                       + log1p(elevation_gain)
+                                       + I(elevation_gain^2)
+                                       + elevation_change
+                                       + elevation_gain_res
+                                       + terrain_type_roads
+                                       + terrain_type_tracks
+                                       + terrain_type
+                                       + elevation_max
+                                       + elevation_delta
+                                       + longest_ascent
+                                       + longest_descent
+                                       + weather
+                                       + temperature_max
+                                       + temperature_delta
+                                       + rain_sum
+                                       + log1p(rain_sum)
+                                       + wind_speed_max
+                                       + age
+                                       + gender
+                                       + runner_continent
+                                       + terrain_type : log(distance)
+                                       + gender : log(distance)
+                                       + runner_continent : log(distance))
+```
+
+### Baseline model
+
+We can start by fitting a reasonable baseline model, that includes
+only the distance (transformed with a log function due to its
+right skewed distribution) as predictor.
+
+```{r baseline_model}
+base_mod <- lm(log(time) ~ log(distance), data = trail1)
+summary(base_mod)
+```
+
+```{r baseline_model_res_plot, fig.width=10, fig.height=6}
+ggResidualPlots(base_mod, frac = 0.3)
+```
+
+```{r baseline_model_qqplot, fig.width=10, fig.height=6}
+gg_qqplot(base_mod)
+```
+
+```{r baseline_model_infl, fig.width=10, fig.height=6}
+influenceIndexPlot(base_mod, "cook")
 ```
 
 ### Stepwise selection
@@ -1167,7 +1231,7 @@ formula_full <- with(trail, log(time) ~ distance
 step_mod <- step(lm(formula_null),
                  scope = list(upper = formula_full),
                  direction = "both",
-                 k = log(nrow(trail)))
+                 k = log(nrow(trail1)))
 summary(step_mod)
 ```
 
@@ -1189,7 +1253,7 @@ influenceIndexPlot(step_mod, "cook")
 # TODO not sure it works since sampled
 # cooksd <- cooks.distance(step_mod)
 # influential <- as.numeric(names(cooksd)[(cooksd > 0.004)])
-# trail[influential, ]
+# trail1[influential, ]
 augment(step_mod) |>
   arrange(desc(.cooksd)) |>
   filter(.cooksd > 0.004) |>   # TODO 0.5
@@ -1209,14 +1273,14 @@ TODO: delete old plots
 
 ```{r stepwise_step_res_vs_date, fig.width=10, fig.height=6, error=TRUE}
 augment(step_mod) |>
-  mutate(rank = trail$rank, date = trail$date, race_id = trail$race_id) |>
+  mutate(rank = trail1$rank, date = trail1$date, race_id = trail1$race_id) |>
   arrange(date, race_id, rank) |>
   mutate(idx = row_number()) |>
   ggplot(aes(x = idx, y = .resid)) +
   geom_point(shape = 1)
 
 augment(step_mod) |>
-  mutate(rank = trail$rank) |>
+  mutate(rank = trail1$rank) |>
   arrange(rank) |>
   # slice(sample(n())) |>
   mutate(idx = row_number()) |>
@@ -1224,14 +1288,14 @@ augment(step_mod) |>
   acf()
 
 augment(step_mod) |>
-  mutate(rank = trail$rank) |>
+  mutate(rank = trail1$rank) |>
   arrange(rank) |>
   mutate(idx = row_number()) |>
   select(.resid) |>
   pacf()
 
 augment(step_mod) |>
-  mutate(rank = as.integer(trail$rank), date = trail$date, race_id = trail$race_id) |>
+  mutate(rank = as.integer(trail1$rank), date = trail1$date, race_id = trail1$race_id) |>
   group_by(race_id) |>
   mutate(finishers_count = sum(rank != "DNF", na.rm = TRUE)) |>
   mutate(rank_perc = rank / finishers_count) |>
@@ -1241,20 +1305,20 @@ augment(step_mod) |>
   geom_point(alpha = 0.4)
 
 augment(step_mod) |>
-  mutate(rank = as.integer(trail$rank), date = trail$date, race_id = trail$race_id) |>
+  mutate(rank = as.integer(trail1$rank), date = trail1$date, race_id = trail1$race_id) |>
   summarise(avg_resid = abs(mean(.resid, na.rm = TRUE)),
             .by = race_id) |>
   summary()
 
 augment(step_mod) |>
-  mutate(rank = as.integer(trail$rank), date = trail$date, race_id = trail$race_id) |>
+  mutate(rank = as.integer(trail1$rank), date = trail1$date, race_id = trail1$race_id) |>
   summarise(avg_resid = mean(.resid, na.rm = TRUE),
             .by = race_id) |>
   ggplot(aes(x = TRUE, y = avg_resid)) +
   geom_violin()
 
 augment(step_mod) |>
-  mutate(rank = trail$rank, date = trail$date, race_id = trail$race_id) |>
+  mutate(rank = trail1$rank, date = trail1$date, race_id = trail1$race_id) |>
   arrange(date, race_id, rank) |>
   group_by(race_id) |>
   mutate(n = n()) |>
@@ -1268,7 +1332,7 @@ augment(step_mod) |>
   geom_hline(yintercept = 0, color = "red", linetype = "dashed")
 
 augment(step_mod) |>
-  mutate(rank = trail$rank, date = trail$date, race_id = trail$race_id) |>
+  mutate(rank = trail1$rank, date = trail1$date, race_id = trail1$race_id) |>
   arrange(date, race_id, rank) |>
   # mutate(idx = row_number()) |>
   group_by(race_id) |>
@@ -1281,7 +1345,7 @@ augment(step_mod) |>
   geom_hline(yintercept = 0, color = "red", linetype = "dashed")
 
 augment(step_mod) |>
-  mutate(rank = trail$rank, date = trail$date, race_id = trail$race_id) |>
+  mutate(rank = trail1$rank, date = trail1$date, race_id = trail1$race_id) |>
   arrange(date, race_id, rank) |>
   group_by(race_id) |>
   mutate(n = n()) |>
@@ -1296,7 +1360,7 @@ augment(step_mod) |>
 ### Ridge
 
 ```{r ridge}
-cv_ridge <- cv.glmnet(formula_full, data = trail, alpha = 0)
+cv_ridge <- cv.glmnet(formula_full, data = trail1, alpha = 0)
 ```
 
 ```{r ridge_cv_plot, fig.width=12, fig.height=12}
@@ -1312,7 +1376,7 @@ gg_pathplot(cv_ridge, max_overlaps = 10)
 ### Lasso
 
 ```{r lasso}
-cv_lasso <- cv.glmnet(formula_full, data = trail, alpha = 1)
+cv_lasso <- cv.glmnet(formula_full, data = trail1, alpha = 1)
 ```
 
 ```{r lasso_cv_plot, fig.width=12, fig.height=12}
@@ -1333,44 +1397,44 @@ gg_pathplot(cv_lasso)
 ### Splines
 
 ```{r splines}
-formula_full <- with(trail, log(time) ~ s(distance)
-                                      + s(elevation_gain)
-                                      + s(elevation_change)
-                                      + s(elevation_gain_res)
-                                      + s(terrain_type_roads)
-                                      + s(terrain_type_tracks)
-                                      + terrain_type
-                                      + s(elevation_max)
-                                      + s(elevation_delta)
-                                      + s(longest_ascent)
-                                      + s(longest_descent)
-                                      + weather
-                                      + s(temperature_max)
-                                      + s(temperature_delta)
-                                      + s(rain_sum)
-                                      + s(wind_speed_max)
-                                      + s(age)
-                                      + gender
-                                      + runner_continent
-                                      + s(distance, by = gender))
+formula_full <- with(trail1, log(time) ~ s(distance)
+                                       + s(elevation_gain)
+                                       + s(elevation_change)
+                                       + s(elevation_gain_res)
+                                       + s(terrain_type_roads)
+                                       + s(terrain_type_tracks)
+                                       + terrain_type
+                                       + s(elevation_max)
+                                       + s(elevation_delta)
+                                       + s(longest_ascent)
+                                       + s(longest_descent)
+                                       + weather
+                                       + s(temperature_max)
+                                       + s(temperature_delta)
+                                       + s(rain_sum)
+                                       + s(wind_speed_max)
+                                       + s(age)
+                                       + gender
+                                       + runner_continent
+                                       + s(distance, by = gender))
 
-formula_full <- with(trail, log(time) ~ s(distance)
-                                      + s(elevation_gain)
-                                      + s(elevation_change)
-                                      + s(elevation_gain_res)
-                                      + terrain_type
-                                      + s(elevation_max)
-                                      + s(longest_ascent)
-                                      + weather
-                                      + s(temperature_max)
-                                      + s(rain_sum)
-                                      + s(wind_speed_max)
-                                      + s(age)
-                                      + gender
-                                      + runner_continent
-                                      + s(distance, by = runner_continent))
+formula_full <- with(trail1, log(time) ~ s(distance)
+                                       + s(elevation_gain)
+                                       + s(elevation_change)
+                                       + s(elevation_gain_res)
+                                       + terrain_type
+                                       + s(elevation_max)
+                                       + s(longest_ascent)
+                                       + weather
+                                       + s(temperature_max)
+                                       + s(rain_sum)
+                                       + s(wind_speed_max)
+                                       + s(age)
+                                       + gender
+                                       + runner_continent
+                                       + s(distance, by = runner_continent))
 
-gam_mod <- gam(formula_full, data = trail)
+gam_mod <- gam(formula_full, data = trail1)
 summary(gam_mod)
 plot(gam_mod)
 gam.check(gam_mod)
@@ -1390,10 +1454,10 @@ We can compare the models by looking at the errors on the train and test set.
 
 ```{r test_error}
 # train errors
-err_step <- errors(trail$time, exp(predict(step_mod, trail)))
-err_ridge <- errors(trail$time, exp(predict(cv_ridge, trail, s = "lambda.1se")))
-err_lasso <- errors(trail$time, exp(predict(cv_lasso, trail, s = "lambda.1se")))
-err_gam <- errors(trail$time, exp(predict(gam_mod, trail)))
+err_step <- errors(trail1$time, exp(predict(step_mod, trail1)))
+err_ridge <- errors(trail1$time, exp(predict(cv_ridge, trail1, s = "lambda.1se")))
+err_lasso <- errors(trail1$time, exp(predict(cv_lasso, trail1, s = "lambda.1se")))
+err_gam <- errors(trail1$time, exp(predict(gam_mod, trail1)))
 
 build_error_table(step = err_step,
                   ridge = err_ridge,
@@ -1401,15 +1465,15 @@ build_error_table(step = err_step,
                   gam = err_gam)
 
 # test errors
-y_hat_step_test <- exp(predict(step_mod, trail_test))
-y_hat_ridge_test <- exp(predict(cv_ridge, trail_test, s = "lambda.1se"))
-y_hat_lasso_test <- exp(predict(cv_lasso, trail_test, s = "lambda.1se"))
-y_hat_gam_test <- exp(predict(gam_mod, trail_test))
+y_hat_step_test <- exp(predict(step_mod, trail1_test))
+y_hat_ridge_test <- exp(predict(cv_ridge, trail1_test, s = "lambda.1se"))
+y_hat_lasso_test <- exp(predict(cv_lasso, trail1_test, s = "lambda.1se"))
+y_hat_gam_test <- exp(predict(gam_mod, trail1_test))
 
-err_step <- errors(trail_test$time, y_hat_step_test)
-err_ridge <- errors(trail_test$time, y_hat_ridge_test)
-err_lasso <- errors(trail_test$time, y_hat_lasso_test)
-err_gam <- errors(trail_test$time, y_hat_gam_test)
+err_step <- errors(trail1_test$time, y_hat_step_test)
+err_ridge <- errors(trail1_test$time, y_hat_ridge_test)
+err_lasso <- errors(trail1_test$time, y_hat_lasso_test)
+err_gam <- errors(trail1_test$time, y_hat_gam_test)
 
 build_error_table(step = err_step,
                   ridge = err_ridge,
@@ -1426,9 +1490,9 @@ TODO: can I also plot the predicion intervals?
 ##### Stepwise
 
 ```{r plot_pred_step, fig.width=10, fig.height=6}
-y <- trail_test$time
+y <- trail1_test$time
 
-p1 <- ggplot(mapping = aes(x = trail_test$time, y = y_hat_step_test)) +
+p1 <- ggplot(mapping = aes(x = trail1_test$time, y = y_hat_step_test)) +
   geom_point() +
   geom_abline(intercept = 0, slope = 1, color = "red") +
   labs(x = "True time", y = "Predicted time",
@@ -1446,7 +1510,7 @@ p1 + p2
 ##### Ridge
 
 ```{r plot_pred_ridge, fig.width=10, fig.height=6}
-p1 <- ggplot(mapping = aes(x = trail_test$time, y = y_hat_ridge_test)) +
+p1 <- ggplot(mapping = aes(x = trail1_test$time, y = y_hat_ridge_test)) +
   geom_point() +
   geom_abline(intercept = 0, slope = 1, color = "red") +
   labs(x = "True time", y = "Predicted time",
@@ -1464,7 +1528,7 @@ p1 + p2
 ##### Lasso
 
 ```{r plot_pred_lasso, fig.width=10, fig.height=6}
-p1 <- ggplot(mapping = aes(x = trail_test$time, y = y_hat_lasso_test)) +
+p1 <- ggplot(mapping = aes(x = trail1_test$time, y = y_hat_lasso_test)) +
   geom_point() +
   geom_abline(intercept = 0, slope = 1, color = "red") +
   labs(x = "True time", y = "Predicted time",
@@ -1482,7 +1546,7 @@ p1 + p2
 ##### GAM
 
 ```{r plot_pred_gam, fig.width=10, fig.height=6}
-p1 <- ggplot(mapping = aes(x = trail_test$time, y = y_hat_gam_test)) +
+p1 <- ggplot(mapping = aes(x = trail1_test$time, y = y_hat_gam_test)) +
   geom_point() +
   geom_abline(intercept = 0, slope = 1, color = "red") +
   labs(x = "True time", y = "Predicted time",
@@ -1500,3 +1564,15 @@ p1 + p2
 
 ## Example usage
 
+
+
+## DNF analysis
+
+There are several reasons why a runner gets classified as DNF:
+
+* Unable to finish the race (eg. injury, or insufficient training)
+* Unable to finish the race within the time limit.
+* Disqualified for not following the rules (eg. not passing
+  through a checkpoint).
+* Dropped off the race for other reasons (eg. partecipated to the race
+  for training purposes with the idea of stopping early).
