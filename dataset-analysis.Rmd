@@ -1,5 +1,5 @@
 ---
-title: "Trail running dataset analysis"
+title: "Trail running dataset analysis/cleaning"
 author: "Giacomo Rosin"
 date: "`r Sys.Date()`"
 output:
@@ -8,21 +8,7 @@ output:
     toc: true
     number_sections: false
     toc_depth: 2
-    # code_folding: show
 ---
-
-TODO:
-- likely useful to print NAs (and "hidden NAs") percentage
-- don't use stringsAsFactors=TRUE because doesn't handle NAs well
-- probably don't print urls (and often names and subnames), since the race_id
-  is sufficient to later retrieve them.
-- check about races that are relays (such as 2021/71788) and teams (2021/71789)
-- check if races with gain - loss > 8000 (can be legit)
-- explain that where this is missing in latitude, also all the following
-  are missing (up to wind_speed_max)
-- maybe add finisher count, dnf count and true_participants to `trail`
-- drop urls print
-
 
 ```{r setup, include=FALSE}
 knitr::opts_chunk$set(echo = TRUE, cache = TRUE)
@@ -35,7 +21,6 @@ library(dplyr)
 library(ggplot2)
 library(patchwork)
 library(maps)
-library(car)
 ```
 
 Set the seed for reproducibility.
@@ -189,7 +174,7 @@ The dataset is composed by the following variables:
 
 34. **rank**: The position of the runner (1,...,n) or "DNF".
 
-35. **runner**: The name or identifier of the runner.
+35. **runner**: The name of the runner.
 
 36. **time**: The time taken by the runner to complete the race in the
   format H:M:S.
@@ -234,7 +219,6 @@ length(races$race_id)
 
 ## name
 
-
 The name of the group of races. Often more than one race is held at the
 same time and place, with different distances and difficulties.
 
@@ -254,11 +238,8 @@ summary(trail$subname, maxsum = 10)
 
 The date of the race in the format YYYY/MM/DD.
 
-TODO: wrong date: https://itra.run/Races/RaceDetails/The.One.Backyard.Ultra.Morocco.Backyard.Ultra.40.Loops/2022/78956
-
 The `date` column is a ``r class(trail$date)`` object.
 We can convert it to a `Date` object.
-
 
 ```{r pre_date1}
 trail$date <- as.Date(trail$date, "%Y/%m/%d")
@@ -679,7 +660,7 @@ The races with largest elevation gain are:
 ```{r pre_elevation_gain4}
 races |>
   mutate("gain_per_km" = elevation_gain / distance) |>
-  select(race_id, distance, elevation_gain, gain_per_km, name, subname, url) |>
+  select(race_id, distance, elevation_gain, gain_per_km, name, subname) |>
   arrange(desc(elevation_gain)) |>
   head(10) |>
   data.frame()
@@ -720,7 +701,7 @@ And the races with the largest elevation gain per km are:
 races |>
   filter(!is.na(elevation_gain), !is.na(distance)) |>
   mutate("gain_per_km" = elevation_gain / distance) |>
-  select(race_id, distance, elevation_gain, gain_per_km, name, subname, url) |>
+  select(race_id, distance, elevation_gain, gain_per_km, name, subname) |>
   arrange(desc(gain_per_km)) |>
   head(10) |>
   data.frame()
@@ -810,7 +791,7 @@ The races with the smallest elevation gain (not 0):
 races |>
   filter(elevation_gain > 0) |>
   arrange(elevation_gain) |>
-  select(race_id, distance, elevation_gain, name, subname, url) |>
+  select(race_id, distance, elevation_gain, name, subname) |>
   head(10) |>
   data.frame()
 ```
@@ -904,7 +885,7 @@ The races with largest elevation loss are:
 ```{r pre_elevation_loss3}
 races |>
   mutate("loss_per_km" = elevation_loss / distance) |>
-  select(race_id, distance, elevation_loss, loss_per_km, name, subname, url) |>
+  select(race_id, distance, elevation_loss, loss_per_km, name, subname) |>
   arrange(desc(elevation_loss)) |>
   head(10) |>
   data.frame()
@@ -945,7 +926,7 @@ And the races with the largest elevation loss per km are:
 races |>
   filter(!is.na(elevation_loss), !is.na(distance)) |>
   mutate("loss_per_km" = elevation_loss / distance) |>
-  select(race_id, distance, elevation_loss, loss_per_km, name, subname, url) |>
+  select(race_id, distance, elevation_loss, loss_per_km, name, subname) |>
   arrange(desc(loss_per_km)) |>
   head(10) |>
   data.frame()
@@ -1033,7 +1014,7 @@ Here it is a random sample of these races:
 ```{r pre_elevation_loss9}
 # sample 10 races with time_limit == 0
 races |>
-  select(race_id, distance, elevation_loss, name, subname, url) |>
+  select(race_id, distance, elevation_loss, name, subname) |>
   filter(elevation_loss == 0) |>
   slice(sample(seq_len(n()), 10)) |>
   data.frame()
@@ -1045,7 +1026,7 @@ The races with the smallest elevation loss (not 0):
 races |>
   filter(elevation_loss > 0) |>
   arrange(elevation_loss) |>
-  select(race_id, distance, elevation_loss, name, subname, url) |>
+  select(race_id, distance, elevation_loss, name, subname) |>
   head(10) |>
   data.frame()
 ```
@@ -1289,7 +1270,7 @@ since it's computed from the characteristics of the course. And we prefer
 to extract the information from the actual predictors, instead of using
 this compressed representation.
 
-```{r pre_itra_points}
+```{r pre_itra_points, fig.width=10, fig.height=6}
 summary(races$itra_points)
 
 races |>
@@ -1834,7 +1815,7 @@ North America, Europe, and China.
 It's possible that some countries are under represented, due to
 how the data was collected, or simply trail running is less popular.
 
-```{r pre_map}
+```{r pre_map, fig.width=10, fig.height=6}
 # plot races on a map
 world_map <- map_data("world")
 ggplot(world_map, aes(x = long, y = lat)) +
@@ -1843,7 +1824,7 @@ ggplot(world_map, aes(x = long, y = lat)) +
              data = races,
              shape = 1, na.rm = TRUE) +
   labs(x = "Longitude", y = "Latitude",
-       title = "Latitude and longitude")
+       title = "Race map")
 ```
 
 ## weather_code
@@ -1884,25 +1865,28 @@ races$weather_code <- as.factor(races$weather_code)
 
 There are two potential problems for the analysis:
 
-* Extreme weather is rare (TODO note that not all the code are in dataset)
-* There are a lot of missing values
+* Extreme weather is rare, thus some of the codes are under represented or
+  not present in the data. To solve this, later we will group the codes
+  into more general categories.
 
+* There are a quite a lot of missing values, and this happens for all the
+  weather related variables.
+  This is due to the fact that they were not provided by race organizers,
+  but were obtained at the time of dataset creation, by querying an historic
+  weather API, with the name of the city and the date of the first day of race.
+  However, sometimes these data are not available, so the weather could not
+  be retrieved, or similarly the city name could not be found.
 
+The following barplot shows the distribution of the weather codes.
 
-TODO <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
-TODO <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
-TODO <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
-TODO <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
-TODO <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
-
-
-```{r pre_weather_code3}
+```{r pre_weather_code3, fig.width=10, fig.height=6}
 summary(races$weather_code)
 
 # barplot weather_code
 races |>
   ggplot(aes(x = weather_code)) +
   geom_bar() +
+  scale_y_continuous(labels = scales::comma) +
   labs(x = "Weather code", y = "Count",
        title = "Weather code")
 ```
@@ -1911,11 +1895,11 @@ races |>
 
 The maximum temperature during the race in Celsius.
 
-```{r pre_temperature_max1}
+```{r pre_temperature_max1, fig.width=10, fig.height=6}
 summary(races$temperature_max)
 
 # boxplot
-races |>
+p1 <- races |>
   ggplot(aes(x = temperature_max)) +
   geom_boxplot(outlier.shape = 1, na.rm = TRUE) +
   labs(x = "Temperature max (C)",
@@ -1924,11 +1908,13 @@ races |>
         axis.text.y = element_blank())
 
 # histogram
-races |>
+p2 <- races |>
   ggplot(aes(x = temperature_max)) +
   geom_histogram(binwidth = 1, na.rm = TRUE) +
   labs(x = "Temperature max (C)", y = "Count",
        title = "Temperature max")
+
+p1 + p2
 ```
 
 The races with largest `temperature_max` are:
@@ -1957,11 +1943,11 @@ The extreme temperatures seems reasonable considering the race locations.
 
 The minimum temperature during the race in Celsius.
 
-```{r pre_temperature_min1}
+```{r pre_temperature_min1, fig.width=10, fig.height=6}
 summary(races$temperature_min)
 
 # boxplot
-races |>
+p1 <- races |>
   ggplot(aes(x = temperature_min)) +
   geom_boxplot(outlier.shape = 1, na.rm = TRUE) +
   labs(x = "Temperature min (C)",
@@ -1970,11 +1956,13 @@ races |>
         axis.text.y = element_blank())
 
 # histogram
-races |>
+p2 <- races |>
   ggplot(aes(x = temperature_min)) +
   geom_histogram(binwidth = 1, na.rm = TRUE) +
   labs(x = "Temperature min (C)", y = "Count",
        title = "Temperature min")
+
+p1 + p2
 ```
 
 The races with largest `temperature_min` are:
@@ -2001,13 +1989,13 @@ The extreme temperatures seems reasonable considering the race locations.
 
 ## temperature_mean
 
-The mean (average) temperature during the race in Celsius.
+The mean temperature during the race in Celsius.
 
-```{r pre_temperature_mean1}
+```{r pre_temperature_mean1, fig.width=10, fig.height=6}
 summary(races$temperature_mean)
 
 # boxplot
-races |>
+p1 <- races |>
   ggplot(aes(x = temperature_mean)) +
   geom_boxplot(outlier.shape = 1, na.rm = TRUE) +
   labs(x = "Temperature mean (C)",
@@ -2016,11 +2004,13 @@ races |>
         axis.text.y = element_blank())
 
 # histogram
-races |>
+p2 <- races |>
   ggplot(aes(x = temperature_mean)) +
   geom_histogram(binwidth = 1, na.rm = TRUE) +
   labs(x = "Temperature mean (C)", y = "Count",
        title = "Temperature mean")
+
+p1 + p2
 ```
 
 The races with largest `temperature_mean` are:
@@ -2045,14 +2035,34 @@ races |>
 
 The extreme temperatures seems reasonable considering the race locations.
 
+For pure fun we can plot the temperature variables together.
+
+```{r pre_temperature_mean4, fig.width=10, fig.height=6}
+# density
+races |>
+  ggplot() +
+  geom_density(aes(x = temperature_max, fill = "Temperature max"),
+               alpha = 0.5, na.rm = TRUE) +
+  geom_density(aes(x = temperature_min, fill = "Temperature min"),
+               alpha = 0.5, na.rm = TRUE) +
+  geom_density(aes(x = temperature_mean, fill = "Temperature mean"),
+               alpha = 0.5, na.rm = TRUE) +
+  labs(x = "Temperature (C)", y = "Density",
+       fill = "Temperature",
+       title = "Temperature distribution")
+```
+
 ## rain_sum
 
-The total rainfall during the race in millimeters.
-```{r pre_rain_sum1}
+The total rainfall during the race in millimeters. The distribution is
+positively skewed, with a lot of 0 values, and some extreme values,
+but nothing unexpected.
+
+```{r pre_rain_sum1, fig.width=10, fig.height=6}
 summary(races$rain_sum)
 
 # boxplot
-races |>
+p1 <- races |>
   ggplot(aes(x = rain_sum)) +
   geom_boxplot(outlier.shape = 1, na.rm = TRUE) +
   labs(x = "Rain sum (mm)",
@@ -2061,11 +2071,14 @@ races |>
         axis.text.y = element_blank())
 
 # histogram
-races |>
+p2 <- races |>
   ggplot(aes(x = rain_sum)) +
   geom_histogram(binwidth = 5, na.rm = TRUE) +
+  scale_y_continuous(labels = scales::comma) +
   labs(x = "Rain sum (mm)", y = "Count",
        title = "Rain sum")
+
+p1 + p2
 ```
 
 The races with largest `rain_sum` are:
@@ -2078,13 +2091,13 @@ races |>
   data.frame()
 ```
 
-The races with smallest `rain_sum` are:
+A sample of the races with smallest `rain_sum` are:
 
 ```{r pre_rain_sum3}
 races |>
-  arrange(rain_sum) |>
+  filter(rain_sum == 0) |>
   select(race_id, rain_sum, city, nation) |>
-  head(10) |>
+  sample_n(10) |>
   data.frame()
 ```
 
@@ -2092,11 +2105,11 @@ races |>
 
 The maximum wind speed during the race in kilometers per hour.
 
-```{r pre_wind_speed_max1}
+```{r pre_wind_speed_max1, fig.width=10, fig.height=6}
 summary(races$wind_speed_max)
 
 # boxplot
-races |>
+p1 <- races |>
   ggplot(aes(x = wind_speed_max)) +
   geom_boxplot(outlier.shape = 1, na.rm = TRUE) +
   labs(x = "Wind speed max (km/h)",
@@ -2105,11 +2118,13 @@ races |>
         axis.text.y = element_blank())
 
 # histogram
-races |>
+p2 <- races |>
   ggplot(aes(x = wind_speed_max)) +
   geom_histogram(binwidth = 5, na.rm = TRUE) +
   labs(x = "Wind speed max (km/h)", y = "Count",
        title = "Wind speed max")
+
+p1 + p2
 ```
 
 The races with largest `wind_speed_max` are:
@@ -2132,28 +2147,32 @@ races |>
   data.frame()
 ```
 
+All seems fine.
+
 ## rank
 
-The position of the runner (1,...,n) or "DNF".
+The position of the runner ($1,...,n$) or "DNF".
 
 Note that in trail running it's generally admissible for 2 or more runners
 to arrive at the same position, when the athletes' intention is clearly evident.
 This explains why there are more 3s than 2s (in the following summary).
 
-
-TODO: explain that where this is missing, also all the following are missing
-
 ```{r pre_rank1}
 summary(trail$rank, maxsum = 10)
 ```
 
-Rank is interpreted as a factor, but it's actually numeric,
-we need to convert it. (not really)
+There are several missing values that are due to:
 
-TODO problem with DNF
+1. The race organizers didn't report the ranking.
+2. The race was canceled.
 
-Rank is better interpreted as a factor, since it also contains the DNF value.
-But for the purpose of showing the distribution of the ranks, we can
+When a value is missing for `rank`, it's also missing for the following
+variables, because are all information included in the ranking.
+
+Rank would be better interpreted as a numeric variable, in particular
+because the order is really important. But it's loaded as a factor,
+because it also contains the `DNF` value.
+For the purpose of showing the distribution of the ranks, we can
 temporarily convert it to numeric.
 
 ```{r pre_rank3}
@@ -2161,12 +2180,16 @@ rank_numeric <- as.numeric(as.character(trail$rank[!is.na(trail$rank)
                                                    & trail$rank != "DNF"]))
 ```
 
-```{r pre_rank4}
+The following histogram (cutted at rank 200) shows the distribution
+of the ranks. Of course, higher ranks are (generally) more common.
+
+```{r pre_rank4, fig.width=10, fig.height=6}
 summary(rank_numeric)
 
 # histogram of first 200 positions
 ggplot(mapping = aes(x = rank_numeric)) +
   xlim(0, 200) +
+  scale_y_continuous(labels = scales::comma) +
   geom_histogram(binwidth = 1, na.rm = TRUE) +
   labs(x = "Rank", y = "Count",
        title = "Rank")
@@ -2174,7 +2197,7 @@ ggplot(mapping = aes(x = rank_numeric)) +
 
 ## runner
 
-The name or identifier of the runner.
+The name of the runner.
 
 ```{r pre_runner}
 summary(trail$runner, maxsum = 10)
@@ -2197,10 +2220,11 @@ trail$time <- sapply(as.character(trail$time), hms_to_sec) / 3600
 summary(trail$time)
 ```
 
-```{r pre_time2}
+The following plots make clear that the finish times are heavily right skewed.
+
+```{r pre_time2, fig.width=10, fig.height=6}
 # boxplot
 trail |>
-  # filter(!is.na(rank), !is.na(time), rank != "DNF") |>
   ggplot(aes(x = time)) +
   geom_boxplot(outlier.shape = 1, na.rm = TRUE) +
   labs(x = "Time (h)",
@@ -2210,9 +2234,9 @@ trail |>
 
 # histogram
 trail |>
-  # filter(!is.na(rank), !is.na(time), rank != "DNF") |>
   ggplot(aes(x = time)) +
   geom_histogram(binwidth = 0.5, na.rm = TRUE) +
+  scale_y_continuous(labels = scales::comma) +
   labs(x = "Time (h)", y = "Count",
        title = "Time")
 ```
@@ -2241,8 +2265,9 @@ trail |>
 Most of them have a small number of finish times equal to 0, but there are
 also some where all the runners have a null finish time.
 
-We can proceed to set these values to NA. We may also want to set
-the runners as DNF, but it's not clear if this is the right thing to do.
+We can proceed to set these values to NA. We may also assume that these runners
+were acutally DNF, and in that case we should set their rank as DNF,
+but it's not clear if this is the right thing to do.
 
 ```{r pre_time5}
 trail$time <- replace(trail$time, trail$time == 0, NA)
@@ -2364,9 +2389,9 @@ trail$age <- replace(trail$age, trail$age <= 10 & trail$distance > 10, NA)
 
 Once the ages are cleaned, we can plot the distribution.
 
-```{r pre_age8}
+```{r pre_age8, fig.width=10, fig.height=6}
 # boxplot
-trail |>
+p1 <- trail |>
   filter(!is.na(age)) |>
   ggplot(aes(x = age)) +
   geom_boxplot(outlier.shape = 1, na.rm = TRUE) +
@@ -2376,19 +2401,23 @@ trail |>
         axis.text.y = element_blank())
 
 # histogram
-trail |>
+p2 <- trail |>
   filter(!is.na(age)) |>
   ggplot(aes(x = age)) +
   geom_histogram(binwidth = 1, na.rm = TRUE) +
+  scale_y_continuous(labels = scales::comma) +
   labs(x = "Age", y = "Count",
-       title = "Age")
+       title = "Age distribution")
+
+p1 + p2
 ```
 
 ## gender
 
-The gender of the runner (M/F).
+The gender of the runner (M/F). There are about three times more males
+than females
 
-```{r pre_gender}
+```{r pre_gender, fig.width=10, fig.height=6}
 summary(trail$gender)
 
 # barplot
@@ -2443,7 +2472,8 @@ summary(trail$nationality, maxsum = 10)
 The number of unique nationalities is:
 
 ```{r pre_nationality4}
-length(unique(trail$nationality))
+# minus 1 because of NA
+length(unique(trail$nationality)) - 1
 ```
 
 ```{r pre_nationality5}
@@ -2453,7 +2483,7 @@ unique(trail$nationality)
 
 We can see the distribution of the nationalities.
 
-```{r pre_nationality6}
+```{r pre_nationality6, fig.width=10, fig.height=6, message=FALSE}
 # barplot
 trail |>
   count(nationality, sort = TRUE) |>
@@ -2466,16 +2496,23 @@ trail |>
   coord_flip()
 ```
 
-## how many rows without missing values
+## How many rows without missing values
 
-```{r pre_complete_rows}
+It's useful to understand how many rows have no missing values.
+In the following code we select different subset of variables, and
+we count the number of rows without missing values.
+
+This is for the complete dataset, so it counts the number of results.
+
+```{r pre_complete_rows1}
 trail |>
   select(distance, elevation_gain, elevation_loss, terrain_type_paths,
          terrain_type_tracks, terrain_type_roads,
          time, age, gender, nationality) |>
   na.omit() |>
   count() |>
-  pull()
+  pull() |>
+  scales::comma()
 
 trail |>
   select(distance, elevation_gain, elevation_loss, terrain_type_paths,
@@ -2484,7 +2521,8 @@ trail |>
          time, age, gender, nationality) |>
   na.omit() |>
   count() |>
-  pull()
+  pull() |>
+  scales::comma()
 
 trail |>
   select(distance, elevation_gain, elevation_loss, terrain_type_paths,
@@ -2495,14 +2533,20 @@ trail |>
          time, age, gender, nationality) |>
   na.omit() |>
   count() |>
-  pull()
+  pull() |>
+  scales::comma()
+```
 
+Instead this is for the race list only, so it counts unique races.
+
+```{r pre_complete_rows2}
 races |>
   select(distance, elevation_gain, elevation_loss, terrain_type_paths,
          terrain_type_tracks, terrain_type_roads) |>
   na.omit() |>
   count() |>
-  pull()
+  pull() |>
+  scales::comma()
 
 races |>
   select(distance, elevation_gain, elevation_loss, terrain_type_paths,
@@ -2510,7 +2554,8 @@ races |>
          elevation_avg, longest_ascent, longest_descent) |>
   na.omit() |>
   count() |>
-  pull()
+  pull() |>
+  scales::comma()
 
 races |>
   select(distance, elevation_gain, elevation_loss, terrain_type_paths,
@@ -2520,24 +2565,27 @@ races |>
          rain_sum, wind_speed_max) |>
   na.omit() |>
   count() |>
-  pull()
-
-names(trail)
+  pull() |>
+  scales::comma()
 ```
 
+We can honestly accept the more complete dataset, since the number of
+rows is still quite large.
 
 ## Save data
 
-```{r save_data}
-# # save data to csv
-# write.csv(trail,
-#           "data/trail-clean.csv",
-#           quote = TRUE,
-#           na = "",
-#           row.names = FALSE)
-# write.csv(races,
-#           "data/races-clean.csv",
-#           quote = TRUE,
-#           na = "",
-#           row.names = FALSE)
+Finally, we save the data to csv.
+
+```{r save_data, eval=FALSE}
+# save data to csv
+write.csv(trail,
+          "data/trail-clean.csv",
+          quote = TRUE,
+          na = "",
+          row.names = FALSE)
+write.csv(races,
+          "data/races-clean.csv",
+          quote = TRUE,
+          na = "",
+          row.names = FALSE)
 ```
