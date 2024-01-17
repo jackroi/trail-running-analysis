@@ -124,7 +124,8 @@ Dataset columns
 
 12. **itra_points**: Numeric values expressing the overall difficulty of
   the race, based on the ITRA (International Trail Running Association)
-  rating system.
+  rating system. It ranges from 0 to 6, with 0 being the easiest and 6
+  being the most difficult.
 
 13. **mountain_level**: A numeric value expressing the level of difficulty
   of the race with respect to mountains.

@@ -37,13 +37,13 @@ understand if we can predict the number of DNFs.
 
 ```{r setup, include=FALSE, cache=FALSE}
 knitr::opts_chunk$set(echo = TRUE, cache = TRUE, cache.lazy = FALSE,
-                      autodep = TRUE)
+                      autodep = TRUE, error = TRUE)
 knitr::dep_auto()
 ```
 
 ## Libraries
 
-```{r libs, results='hide', message=FALSE, warning=FALSE}
+```{r libs, results='hide', message=FALSE, warning=FALSE, cache=FALSE}
 library(dplyr)
 library(tidyr)
 library(ggplot2)
@@ -60,6 +60,7 @@ library(effects)
 
 library(mgcv)
 library(car)
+library(nnet)
 ```
 
 Fixing the seed for reproducibility.
@@ -924,6 +925,7 @@ otherwise we would be weighting more the races with more participants.
 
 ```{r elevation_gain_residuals1, fig.width=10, fig.height=6}
 p1 <- trail1 |>
+  distinct(race_id, .keep_all = TRUE) |>
   ggplot(aes(x = distance, y = elevation_gain)) +
   geom_point(alpha = 0.5) +
   geom_smooth(method = "gam", se = TRUE) +
@@ -931,6 +933,7 @@ p1 <- trail1 |>
        title = "Elevation gain ~ Distance")
 
 p2 <- trail1 |>
+  distinct(race_id, .keep_all = TRUE) |>
   ggplot(aes(x = distance, y = log1p(elevation_gain))) +
   geom_point(alpha = 0.5) +
   geom_smooth(method = "gam", se = TRUE) +
@@ -938,6 +941,7 @@ p2 <- trail1 |>
        title = "Log Elevation gain ~ Distance")
 
 p3 <- trail1 |>
+  distinct(race_id, .keep_all = TRUE) |>
   ggplot(aes(x = log(distance), y = log1p(elevation_gain))) +
   geom_point(alpha = 0.5) +
   geom_smooth(method = "gam", se = TRUE) +
@@ -948,16 +952,22 @@ p1 + p2 + p3
 ```
 
 ```{r elevation_gain_residuals2}
-elev_train <- trail1 |>
-  distinct(race_id, .keep_all = TRUE) |>
-  select(distance, elevation_gain)
+fit_elevation_mod <- function(train_df, test_df) {
+  elev_train <- train_df |>
+    distinct(race_id, .keep_all = TRUE) |>
+    select(distance, elevation_gain)
 
-elev_test <- trail1_test |>
-  distinct(race_id, .keep_all = TRUE) |>
-  select(distance, elevation_gain)
+  elev_test <- test_df |>
+    distinct(race_id, .keep_all = TRUE) |>
+    select(distance, elevation_gain)
 
-elev_mod <- lm(log1p(elevation_gain) ~ ns(distance, df = 8), data = elev_train)
+  lm(log1p(elevation_gain) ~ ns(distance, df = 8), data = elev_train)
+}
 
+elev_mod <- fit_elevation_mod(trail1, trail1_test)
+```
+
+```{r elevation_gain_residuals3, fig.width=10, fig.height=6}
 # TODO: vif, plot, summary, etc.
 summary(elev_mod)
 # ggResidualPlots(elev_mod)
@@ -1452,30 +1462,38 @@ gam.check(gam_mod)
 
 We can compare the models by looking at the errors on the train and test set.
 
+TODO: cross validation errors
+TODO: of course test error has higher variance, (maybe unlucky sample)
+
 ```{r test_error}
 # train errors
+err_base <- errors(trail1$time, exp(predict(base_mod, trail1)))
 err_step <- errors(trail1$time, exp(predict(step_mod, trail1)))
 err_ridge <- errors(trail1$time, exp(predict(cv_ridge, trail1, s = "lambda.1se")))
 err_lasso <- errors(trail1$time, exp(predict(cv_lasso, trail1, s = "lambda.1se")))
 err_gam <- errors(trail1$time, exp(predict(gam_mod, trail1)))
 
-build_error_table(step = err_step,
+build_error_table(base = err_base,
+                  step = err_step,
                   ridge = err_ridge,
                   lasso = err_lasso,
                   gam = err_gam)
 
 # test errors
+y_hat_base_test <- exp(predict(base_mod, trail1_test))
 y_hat_step_test <- exp(predict(step_mod, trail1_test))
 y_hat_ridge_test <- exp(predict(cv_ridge, trail1_test, s = "lambda.1se"))
 y_hat_lasso_test <- exp(predict(cv_lasso, trail1_test, s = "lambda.1se"))
 y_hat_gam_test <- exp(predict(gam_mod, trail1_test))
 
+err_base <- errors(trail1_test$time, y_hat_base_test)
 err_step <- errors(trail1_test$time, y_hat_step_test)
 err_ridge <- errors(trail1_test$time, y_hat_ridge_test)
 err_lasso <- errors(trail1_test$time, y_hat_lasso_test)
 err_gam <- errors(trail1_test$time, y_hat_gam_test)
 
-build_error_table(step = err_step,
+build_error_table(base = err_base,
+                  step = err_step,
                   ridge = err_ridge,
                   lasso = err_lasso,
                   gam = err_gam)
@@ -1487,11 +1505,29 @@ TODO: can I also plot the predicion intervals?
 
 ### True and predicted time
 
+##### Baseline
+
+```{r plot_pred_base, fig.width=10, fig.height=6}
+y <- trail1_test$time
+
+p1 <- ggplot(mapping = aes(x = trail1_test$time, y = y_hat_base_test)) +
+  geom_point() +
+  geom_abline(intercept = 0, slope = 1, color = "red") +
+  labs(x = "True time", y = "Predicted time",
+       title = "Predicted vs true time")
+
+p2 <- ggplot(mapping = aes(x = log(y), y = log(y_hat_base_test))) +
+  geom_point() +
+  geom_abline(intercept = 0, slope = 1, color = "red") +
+  labs(x = "True log(time)", y = "Predicted log(time)",
+       title = "Predicted vs true time")
+
+p1 + p2
+```
+
 ##### Stepwise
 
 ```{r plot_pred_step, fig.width=10, fig.height=6}
-y <- trail1_test$time
-
 p1 <- ggplot(mapping = aes(x = trail1_test$time, y = y_hat_step_test)) +
   geom_point() +
   geom_abline(intercept = 0, slope = 1, color = "red") +
@@ -1565,6 +1601,323 @@ p1 + p2
 ## Example usage
 
 
+## Winner time analysis
+
+
+## ITRA points analysis
+
+The ITRA points are a score given to each race computed using some kind of
+formula that takes into account the characteristics of the race.
+This score should approximate the difficulty of the race.
+We can try to model the ITRA points using the other predictors,
+in the dataset to see if we can come up with a reasonable formula,
+effectively reverse engineering the original formula.
+
+
+but first see how good it is for predicting time
+
+
+### Data preprocessing
+
+Similarly to the previous analysis, we perform a preprocessing of the
+dataset, to drop the missing values and to add some useful predictors.
+
+```{r itra_points_analysis}
+# select useful columns and drop NAs
+trail3 <- trail |>
+  select(race_id, distance, elevation_gain, elevation_loss, terrain_type_paths,
+         terrain_type_tracks, terrain_type_roads, elevation_max, elevation_min,
+         elevation_avg, longest_ascent, longest_descent, date,
+         weather_code, temperature_max, temperature_min, temperature_mean,
+         rain_sum, wind_speed_max, age, gender, nationality, rank,
+         time, itra_points) |>
+  # distinct(race_id, .keep_all = TRUE) |>
+  na.omit() |>
+  mutate(itra_points = as.factor(itra_points))
+```
+
+Before proceeding with the analysis, we can look at the relation between
+the ITRA points and the time, To understand how good the ITRA points are
+for predicting the time.
+
+```{r itra_points_analysis2}
+# boxplot of time given itra points
+trail3 |>
+  ggplot(aes(x = itra_points, y = log(time))) +
+  geom_boxplot() +
+  labs(x = "ITRA points", y = "log(time)",
+       title = "log(time) ~ ITRA points")
+
+# model log(time) ~ itra_points
+time_mod <- lm(log(time) ~ itra_points, data = trail3)
+summary(time_mod)
+```
+
+As we can see, the ITRA points is a rather good predictor of the time,
+in fact it explains `r round(summary(time_mod)$r.squared, 2) * 100`% of
+the variance.
+
+Also, the residuals looks quite good, with no evident pattern.
+However, we can see that the residuals are not normally distributed,
+in fact the QQ-plot shows they have a heavier tail than the normal distribution.
+
+```{r itra_points_analysis3, fig.width=10, fig.height=6}
+ggResidualPlots(time_mod)
+gg_qqplot(time_mod)
+```
+
+Now we can proceed with the analysis of the ITRA points.
+First of all we keep just an observation for each race, being `itra_points`
+a characteristic of the race, and not of the runner.
+
+```{r final_size_itra_points}
+trail3 <- trail3 |>
+  distinct(race_id, .keep_all = TRUE)
+
+dim(trail3)
+```
+
+As always, we split the dataset into train and test set, to have
+some unseen data to test the model on.
+
+```{r train_test_split_itra_points}
+# test set
+trail3_test <- trail3 |>
+  sample_frac(0.25)
+
+dim(trail3_test)[1]
+
+# train set
+trail3 <- trail3 |>
+  anti_join(trail3_test)
+
+dim(trail3)[1]
+```
+
+To speed up the analysis, we can work on a fraction of the data.
+
+```{r sample_itra_points}
+# work on a fraction of the data
+trail3 <- trail3 |>
+  sample_frac(0.4) # 0.03
+
+# new dataset size
+dim(trail3)
+```
+
+Use the previously defined function to transform the dataset, by adding
+and removing some predictors.
+
+```{r transform_dataset_itra_points}
+elev_mod <- fit_elevation_mod(trail3, trail3_test)
+
+trail3 <- transform_dataset(trail3, elev_mod, nations)
+trail3_test <- transform_dataset(trail3_test, elev_mod, nations)
+```
+
+### Modeling
+
+ITRA points are a categorical variable. So we can try to fit a multinomial
+logistic regression model.
+
+```{r itra_points_eda, fig.width=10, fig.height=10}
+# pairplot
+trail3 |>
+  select(itra_points, distance, elevation_gain, elevation_max,
+         elevation_gain_res) |>
+  mutate(log_distance = log(distance),
+         log_elevation_gain = log1p(elevation_gain),
+         log_elevation_max = log1p(elevation_max)) |>
+  select(-distance, -elevation_gain, -elevation_max) |>
+  relocate(elevation_gain_res, .after = log_elevation_max) |>
+  ggpairs(aes(color = itra_points, alpha = 0.5),
+          lower = list(combo = wrap(ggally_facethist, bins = 30)),
+          upper = list(continuous = wrap(ggally_cor, stars = FALSE)))
+```
+
+The previous plot makes it clear that the ITRA points are strongly related
+with the logarithm of the distance.
+
+We can start by trying a simple model with just the distance as predictor.
+
+```{r itra_points_model1}
+itra_mod1 <- multinom(itra_points ~ distance, data = trail3, trace = FALSE)
+summary(itra_mod1, Wald.ratios = TRUE)
+```
+
+Now we can try with the logarithm of the distance.
+
+```{r itra_points_model2}
+itra_mod2 <- multinom(itra_points ~ log(distance), data = trail3, trace = FALSE)
+summary(itra_mod2, Wald.ratios = TRUE)
+```
+
+We can also try to add the elevation gain as predictor.
+
+```{r itra_points_model3}
+itra_mod3 <- multinom(itra_points ~ distance + elevation_gain, data = trail3, trace = FALSE)
+summary(itra_mod3, Wald.ratios = TRUE)
+```
+
+We can also try to add the logarithm of the elevation gain as predictor.
+
+```{r itra_points_model4}
+itra_mod4 <- multinom(itra_points ~ log(distance) + log1p(elevation_gain), data = trail3, trace = FALSE)
+summary(itra_mod4, Wald.ratios = TRUE)
+```
+
+And also an interaction between the logarithm of the distance and of
+the elevation gain.
+
+```{r itra_points_model5}
+itra_mod5 <- multinom(itra_points ~ log(distance) * log1p(elevation_gain), data = trail3, trace = FALSE)
+summary(itra_mod5, Wald.ratios = TRUE)
+```
+
+```{r itra_points_aic}
+AIC(itra_mod1, itra_mod2, itra_mod3, itra_mod4, itra_mod5)
+BIC(itra_mod1, itra_mod2, itra_mod3, itra_mod4, itra_mod5)
+```
+
+All the previous models have all the predictors clearly significant,
+as confirmed by the Wald ratios (all abundantly above 2 in absolute value).
+
+The AIC and BIC values give clear preference to the model `itra_mod5`,
+which contains the interaction between the logarithm of the distance
+and of the elevation gain.
+
+We can also try to fit a model with all the predictors.
+
+```{r itra_points_model6}
+itra_mod_all <- multinom(itra_points ~ log(distance) * log1p(elevation_gain)
+                                       + elevation_change
+                                       + elevation_gain_res
+                                       + elevation_delta
+                                       + longest_ascent
+                                       + terrain_type
+                                       + terrain_type : log(distance),
+                         data = trail3, trace = FALSE)
+summary(itra_mod_all, Wald.ratios = TRUE)
+```
+
+The significant predictors are:
+
+```{r itra_points_model6_sig}
+# glance(itra_mod_all)
+tidy(itra_mod_all) |>
+  filter(p.value > 0.05) |>
+  select(term, y.level, p.value)
+```
+
+```{r itra_points_model6_sig2}
+```
+
+```{r itra_points_aic2}
+AIC(itra_mod1, itra_mod2, itra_mod3, itra_mod4, itra_mod5, itra_mod_all)
+BIC(itra_mod1, itra_mod2, itra_mod3, itra_mod4, itra_mod5, itra_mod_all)
+```
+
+
+Contingency table of the observed and predicted ITRA points.
+
+```{r itra_points_model5_table}
+# contingency table mod5
+table(preds = predict(itra_mod5, trail3), true = trail3$itra_points)
+table(preds = predict(itra_mod5, trail3_test), true = trail3_test$itra_points)
+
+# accuracy
+mean(predict(itra_mod5, trail3) == trail3$itra_points)
+mean(predict(itra_mod5, trail3_test) == trail3_test$itra_points)
+```
+
+```{r itra_points_model6_table}
+# contingency table mod5
+table(preds = predict(itra_mod_all, trail3), true = trail3$itra_points)
+table(preds = predict(itra_mod_all, trail3_test), true = trail3_test$itra_points)
+
+# accuracy
+mean(predict(itra_mod_all, trail3) == trail3$itra_points)
+mean(predict(itra_mod_all, trail3_test) == trail3_test$itra_points)
+```
+
+
+
+
+ITRA points are an ordinal categorical variable.
+It could also be a reasonable assumption that the difference between
+two consecutive values is the "same". So it would make sense to use
+a model that takes into account this information.
+There are model appositely designed for this kind of data, but a simple
+approach we could try is to fit a binary logistic regression model
+and use the predicted probabilities as a proxy for the ITRA points.
+
+```{r itra_points_model2222222222222222}
+itra_points_proxy <- as.numeric(as.character(trail3$itra_points)) / 6
+itra_mod6 <- glm(itra_points_proxy ~ log(distance) * log1p(elevation_gain)
+                                     + elevation_gain_res
+                                     + elevation_delta
+                                     + terrain_type
+                                     + terrain_type : log(distance),
+                 data = trail3, family = binomial)
+summary(itra_mod6)
+
+itra_mod8 <- glm(itra_points_proxy ~ I(distance + elevation_gain/100),
+                 data = trail3, family = binomial)
+summary(itra_mod8)
+
+# itra_mod7 <- glm(itra_points_proxy ~ log(distance) * log1p(elevation_gain)
+#                                      + elevation_change
+#                                      + elevation_gain_res
+#                                      + elevation_delta
+#                                      + longest_ascent
+#                                      + terrain_type
+#                                      + terrain_type : log(distance),
+#                  data = trail3, family = quasibinomial)
+# summary(itra_mod7)
+```
+
+```{r itra_points_binary_fun}
+predict_itra_points <- function(model, data) {
+  probs <- predict(model, data, type = "response")  # predicted probabilities
+  itra_points <- round(probs * 7 - 0.5)
+  itra_points <- ifelse(itra_points < 0, 1, itra_points)
+  itra_points <- ifelse(itra_points > 6, 6, itra_points)
+  itra_points <- itra_points |> as.character() |> as.factor()
+  itra_points
+}
+```
+
+```{r itra_points_binary_table}
+table(preds = predict_itra_points(itra_mod6, trail3), true = trail3$itra_points)
+table(preds = predict_itra_points(itra_mod6, trail3_test), true = trail3_test$itra_points)
+
+# accuracy
+mean(predict_itra_points(itra_mod6, trail3) == trail3$itra_points)
+mean(predict_itra_points(itra_mod6, trail3_test) == trail3_test$itra_points)
+
+
+table(preds = predict_itra_points(itra_mod8, trail3), true = trail3$itra_points)
+table(preds = predict_itra_points(itra_mod8, trail3_test), true = trail3_test$itra_points)
+
+# accuracy
+mean(predict_itra_points(itra_mod8, trail3) == trail3$itra_points)
+mean(predict_itra_points(itra_mod8, trail3_test) == trail3_test$itra_points)
+```
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 ## DNF analysis
 
@@ -1576,3 +1929,119 @@ There are several reasons why a runner gets classified as DNF:
   through a checkpoint).
 * Dropped off the race for other reasons (eg. partecipated to the race
   for training purposes with the idea of stopping early).
+
+
+
+### Data preprocessing
+
+Similarly to the previous analysis, we perform a preprocessing of the
+dataset, to drop the missing values and to add some useful predictors.
+
+```{r dnf_analysis}
+# select useful columns and drop NAs
+trail4 <- trail |>
+  select(race_id, distance, elevation_gain, elevation_loss, terrain_type_paths,
+         terrain_type_tracks, terrain_type_roads, elevation_max, elevation_min,
+         elevation_avg, longest_ascent, longest_descent, date,
+         weather_code, temperature_max, temperature_min, temperature_mean,
+         rain_sum, wind_speed_max, age, gender, nationality, rank) |>
+  group_by(race_id) |>
+  mutate(finishers_count = sum(rank != "DNF", na.rm = TRUE),
+         dnf_count = sum(rank == "DNF", na.rm = TRUE)) |>
+  mutate(true_participants = finishers_count + dnf_count) |>
+  ungroup() |>
+  # distinct(race_id, .keep_all = TRUE) |>
+  filter(true_participants > 0) |>
+  mutate(dnf_prop = dnf_count / true_participants) |>
+  na.omit()
+
+trail4 |>
+  distinct(race_id, .keep_all = TRUE) |>
+  select(true_participants, finishers_count, dnf_count, dnf_prop) |>
+  summary()
+
+# plot dnf proportion vs distance
+trail4 |>
+  distinct(race_id, .keep_all = TRUE) |>
+  ggplot(aes(x = distance, y = dnf_prop)) +
+  geom_point(alpha = 0.5) +
+  geom_smooth(method = "lm", formula = y ~ x, se = FALSE) +
+  labs(x = "Distance", y = "DNF proportion",
+       title = "DNF proportion ~ Distance")
+
+# plot dnf proportion vs log(distance)
+trail4 |>
+  distinct(race_id, .keep_all = TRUE) |>
+  ggplot(aes(x = log(distance), y = dnf_prop)) +
+  geom_point(alpha = 0.5) +
+  geom_smooth(method = "lm", formula = y ~ x, se = FALSE) +
+  labs(x = "log(Distance)", y = "DNF proportion",
+       title = "DNF proportion ~ log(Distance)")
+
+# plot dnf proportion vs elevation_gain
+trail4 |>
+  distinct(race_id, .keep_all = TRUE) |>
+  ggplot(aes(x = elevation_gain, y = dnf_prop)) +
+  geom_point(alpha = 0.5) +
+  geom_smooth(method = "lm", formula = y ~ x, se = FALSE) +
+  labs(x = "Elevation gain", y = "DNF proportion",
+       title = "DNF proportion ~ Elevation gain")
+
+# plot dnf proportion vs log(elevation_gain)
+trail4 |>
+  distinct(race_id, .keep_all = TRUE) |>
+  ggplot(aes(x = log1p(elevation_gain), y = dnf_prop)) +
+  geom_point(alpha = 0.5) +
+  geom_smooth(method = "lm", formula = y ~ x, se = FALSE) +
+  labs(x = "log(Elevation gain)", y = "DNF proportion",
+       title = "DNF proportion ~ log(Elevation gain)")
+```
+
+TODO: Really weird: maybe due to amatures that don't know what they are doing
+for shorter distances, and to professionals that know what they are doing
+for longer distances.
+
+
+```{r final_size_dnf}
+dim(trail4)
+```
+
+```{r train_test_split_dnf}
+# test set
+trail4_test <- trail4 |>
+  filter(date >= as.Date("2022-01-01", "%Y-%m-%d"))
+
+
+dim(trail4_test)[1]
+
+# train set
+trail4 <- trail4 |>
+  anti_join(trail4_test)
+
+dim(trail4)[1]
+```
+
+```{r sample_dnf}
+# work on a fraction of the data
+trail4 <- trail4 |>
+  sample_frac(0.6) # 0.03
+
+# new dataset size
+dim(trail4)
+```
+
+```{r transform_dataset_dnf}
+elev_mod <- fit_elevation_mod(trail4, trail4_test)
+
+trail4 <- transform_dataset(trail4, elev_mod, nations)
+trail4_test <- transform_dataset(trail4_test, elev_mod, nations)
+```
+
+### Modeling
+
+Since mod
+
+```{r dnf_model}
+dnf_mod1 <- glm( ~ ., data = trail4, family = binomial)
+summary(itra_mod2)
+```
