@@ -1,5 +1,5 @@
 ---
-title: "Time prediction"
+title: "Trail running analysis"
 author: "Giacomo Rosin"
 date: "`r Sys.Date()`"
 output:
@@ -7,7 +7,7 @@ output:
     theme: cosmo
     toc: true
     number_sections: false
-    toc_depth: 3
+    toc_depth: 4
     # code_folding: show
 ---
 
@@ -385,13 +385,14 @@ Moreover the dataset doesn't contains this type of information,
 but checking some extreme races I individued some of these particular
 races. We can drop them:
 
-* `2021/71788` and `2021/71789` are relays.
+* `2021/71788`, `2021/71789` and `2021/68591` are relays.
 * `2014/8106` and `2017/29209` are multi-stage races.
 * `2022/78956` is a "last-man-standing".
+* `2022/79716` is a "test" race likely inserted by the site developers.
 
 ```{r drop_exotic_races}
-races_to_drop <- c("2021/71788", "2021/71789", "2014/8106", "2017/29209",
-                   "2022/78956")
+races_to_drop <- c("2021/71788", "2021/71789", "2021/68591",
+                   "2014/8106", "2017/29209", "2022/78956", "2022/79716")
 trail <- trail_clean |>
   filter(!(race_id %in% races_to_drop))
 ```
@@ -435,7 +436,9 @@ to drop some of the variables:
 Note that `race_id`, `date`, and `rank` are keeped to be able to recover
 all the races information, and to perform a more in depth analysis later.
 
-## Missing values
+## Time analysis
+
+### Missing values
 
 ```{r missing_row_count, include=FALSE}
 num_rows <- trail |> nrow() |> scales::comma()
@@ -443,7 +446,7 @@ num_rows <- trail |> nrow() |> scales::comma()
 
 The dataset contains some missing values, that we need to take care of.
 
-### Time
+#### Time
 
 ```{r missing_time_count, include=FALSE}
 num_time_missing <- trail |> filter(is.na(time)) |> nrow() |> scales::comma()
@@ -514,7 +517,7 @@ trail |>
 They doesn't seem to be related to the distance, and it's a good news,
 however it's not sufficient to say that they are missing at random.
 
-### Distance
+#### Distance
 
 ```{r missing_distance_count, include=FALSE}
 num_distance_missing <- trail |>
@@ -537,7 +540,7 @@ trail |>
 So we can safely drop these rows, also considering the low number of
 missing values.
 
-### Elevation gain and loss
+#### Elevation gain and loss
 
 ```{r missing_elevation_gain_loss_count, include=FALSE}
 num_elevation_gain_missing <- trail |>
@@ -597,7 +600,7 @@ of the time for the missing and not missing values of `elevation_gain`,
 and much less for `elevation_loss`. However, the number of missing values
 is quite low, so it might be due to chance.
 
-### Terrain type
+#### Terrain type
 
 ```{r missing_terrain_type_count, include=FALSE}
 num_terrain_roads_missing <- trail |>
@@ -635,7 +638,7 @@ trail |>
 So we can safely drop these rows, also considering the low number of
 missing values.
 
-### Elevation max, min, avg and longest ascent, descent
+#### Elevation max, min, avg and longest ascent, descent
 
 ```{r missing_elevation_max_count, include=FALSE}
 num_elevation_max_missing <- trail |>
@@ -709,7 +712,7 @@ From the plots above we can see that in proportion there are more missing
 values for the older races, but there seems not to be any difference in the
 distribution of the time for the missing and not missing values.
 
-### Weather
+#### Weather
 
 ```{r missing_weather_count, include=FALSE}
 num_weather_missing <- trail |>
@@ -761,7 +764,7 @@ trail |>
 From the plots above there seems not to be any difference in the distribution
 of the time for the missing and not missing values of weather information.
 
-### Runner information
+#### Runner information
 
 ```{r missing_runner_count, include=FALSE}
 num_age_missing <- trail |>
@@ -840,7 +843,7 @@ p3 <- trail |>
 p1 + p2 + p3
 ```
 
-### Drop missing values
+#### Drop missing values
 
 The missing at random hypotesis seems to hold for most of the variables,
 but the inspection could be improved.
@@ -897,7 +900,7 @@ trail1 <- trail1 |>
 dim(trail1)
 ```
 
-## Predictor engineering
+### Predictor engineering
 
 Before starting the actual analysis, we can fix some problems with
 multicollinearity and add some variables to the dataset that might be
@@ -957,7 +960,7 @@ take the following decisions:
   using a spline function to predict the log of the elevation gain,
   and then use the residuals of the model as the new predictor.
 
-### Elevation gain residuals
+#### Elevation gain residuals
 
 We can model the relationship between the elevation gain and the distance
 using a generalized additive model (GAM). Since elevation gain is an
@@ -1028,7 +1031,7 @@ summary(elev_mod)
 plot(effect("ns(distance, df = 8)", elev_mod))
 ```
 
-### Transform dataset
+#### Transform dataset
 
 The following function is used to transform the dataset, by performing
 all the operations described in the previous section.
@@ -1121,7 +1124,7 @@ trail1 |>
 # gc()
 ```
 
-## Data visualization
+### Data visualization
 
 We can visualize the relationship between some of the variables
 and the response (and its transformations) to get a better understanding of
@@ -1216,14 +1219,14 @@ between the target and a single predictor (or two for interactions) at a time.
 When multiple predictors are considered, these relationships may change,
 either becoming stronger or weaker.
 
-## Modeling
+### Modeling
 
 We want to model the time to finish the race expressed in hours.
 It's a always positive variable, and it's positively skewed.
 
 This might suggest to use a log transformation.
 
-### Formula
+#### Formula
 
 TODO try
 * terrain_type_tracks * log(distance)
@@ -1264,7 +1267,7 @@ time_formula_full <- with(trail1, log(time) ~ distance
                                             + runner_continent : log(distance))
 ```
 
-### Baseline model
+#### Baseline model
 
 We can start by fitting a reasonable baseline model, that includes
 only the distance (transformed with a log function due to its
@@ -1287,7 +1290,7 @@ gg_qqplot(base_mod)
 influenceIndexPlot(base_mod, "cook")
 ```
 
-### Stepwise selection
+#### Stepwise selection
 
 ```{r stepwise_step}
 step_mod <- step(lm(time_formula_null),
@@ -1419,7 +1422,7 @@ augment(step_mod) |>
   geom_hline(yintercept = 0, color = "red", linetype = "dashed")
 ```
 
-### Ridge
+#### Ridge
 
 ```{r ridge}
 cv_ridge <- cv.glmnet(time_formula_full, data = trail1, alpha = 0)
@@ -1435,7 +1438,7 @@ plot(cv_ridge)
 gg_pathplot(cv_ridge, max_overlaps = 10)
 ```
 
-### Lasso
+#### Lasso
 
 ```{r lasso}
 cv_lasso <- cv.glmnet(time_formula_full, data = trail1, alpha = 1)
@@ -1456,7 +1459,7 @@ gg_pathplot(cv_lasso)
 ```
 
 
-### Splines
+#### Splines
 
 ```{r splines}
 time_formula_splines <- with(trail1, log(time) ~ s(distance)
@@ -1508,9 +1511,9 @@ gam.check(gam_mod)
 ```
 
 
-## Compare models
+### Compare models
 
-### Errors
+#### Errors
 
 We can compare and evaluate the models by looking at the train, cross
 validation, and test errors.
@@ -1643,7 +1646,7 @@ TODO: talk about results
 
 TODO: can I also plot the predicion intervals?
 
-### True and predicted time
+#### True and predicted time
 
 ##### Baseline
 
@@ -1738,10 +1741,12 @@ p1 + p2
 ```
 
 
-## Example usage
+### Example usage
 
 
 ## Winner time analysis
+
+
 
 
 ## ITRA points analysis
@@ -1757,10 +1762,13 @@ effectively reverse engineering the original formula.
 but first see how good it is for predicting time
 
 
-### Data preprocessing
+#### Data preprocessing
 
 Similarly to the previous analysis, we perform a preprocessing of the
 dataset, to drop the missing values and to add some useful predictors.
+
+(TODO: reasonable to use the previous missing at random analysis since
+itra points highly correlated with time)
 
 ```{r itra_points_analysis}
 # select useful columns and drop NAs
@@ -1855,7 +1863,7 @@ trail3 <- transform_dataset(trail3, elev_mod, nations)
 trail3_test <- transform_dataset(trail3_test, elev_mod, nations)
 ```
 
-### Modeling
+#### Modeling
 
 ITRA points are a categorical variable. So we can try to fit a multinomial
 logistic regression model.
@@ -2077,7 +2085,7 @@ There are several reasons why a runner gets classified as DNF:
 
 
 
-### Data preprocessing
+#### Data preprocessing
 
 Similarly to the previous analysis, we perform a preprocessing of the
 dataset, to drop the missing values and to add some useful predictors.
@@ -2200,7 +2208,7 @@ trail4 <- transform_dataset(trail4, elev_mod, nations)
 trail4_test <- transform_dataset(trail4_test, elev_mod, nations)
 ```
 
-### Modeling
+#### Modeling
 
 Since mod
 
@@ -2267,8 +2275,13 @@ table(preds = preds, true = trail4$dnf)
 # accuracy
 mean(preds == trail4$dnf)
 
-roc1 <- roc(dnf ~ probs, plot = TRUE, print.auc = TRUE)
+roc1 <- roc(trail4$dnf ~ probs, plot = TRUE, print.auc = TRUE)
 coords(roc1, x = "best", ret = "all")
+
+# use best threshold
+thresh <- coords(roc1, x = "best", ret = "threshold")[1, 1]
+preds <- probs > thresh
+table(preds = preds, true = trail4$dnf)
 ```
 
 
