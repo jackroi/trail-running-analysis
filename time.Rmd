@@ -1360,46 +1360,318 @@ perform a stepwise selection of the predictors, guided by some goodness
 of fit criteria penalized by the number of predictors.
 To maximize the space of possible models explored, we can use the bidirectional
 algorithm. We make it start from the null model (intercept only), and let
-it use at most the predictors included in the `formula_full` previously defined.
-The algorithm will automatically stop when it is unable to find a better
-model.
+it use at most the predictors included in the `time_formula_full` previously
+defined. The algorithm will automatically stop when it is unable to find a
+better model.
 
 Following the principle of parsimony, in accordance with the Occam's razor,
 to maximize the interpretability of the model,
 we will use the BIC criteria to select the best model.
+
+Here it is the trace of the stepwise selection algorithm:
 
 ```{r stepwise_step}
 step_mod <- step(lm(time_formula_null),
                  scope = list(upper = time_formula_full),
                  direction = "both",
                  k = log(nrow(trail1)))
+```
+
+Some considerations:
+
+* The algorithm has selected a model with `r length(coef(step_mod)) - 1`
+  predictors. <<<<<<<<<<<<<<<<<<<<<<<<
+* The first predictors added are the `log(distance)`,
+  the `log1p(elevation_gain)`, the `runner_continent`, and the
+  `gender`. This is in accordance to what we have seen in the
+  data visualization section, where these predictors seemed to be
+  the most important ones.
+* The algorithm has excluded most of the predictors related to the
+  weather, except for the temperature related ones.
+* The decrease of the BIC caused by the addition or deletion of a
+  predictor by the stepwise algorithm is highly significant,
+  up to the last step, as can be seen in the next code chunk.
+* The model selected is pretty complex, and it's not easy to interpret
+  some of the coefficients.
+* TODO: other ??
+
+```{r stepwise_step_bic}
+# history of model changes and related BIC change
+step_mod$anova |>
+  mutate(BIC_change = scales::comma(AIC - lag(AIC))) |>
+  select(Step, BIC_change)
+```
+
+The summary of the model is:
+
+```{r stepwise_step_summary}
 summary(step_mod)
 ```
+
+We need to perform the inspection of the residuals for validating
+the model assumptions.
+
+There is no sign of eteroschedasticity, and also there is no sign of
+unexplained patterns in the residuals.
 
 ```{r stepwise_step_plot, fig.width=12, fig.height=20}
 ggResidualPlots(step_mod, frac = 0.3)
 ```
 
-```{r stepwise_step_qqplot, fig.width=12, fig.height=12}
+However, the residuals are still far from being normally distributed,
+as can be seen from the QQ-plot, that shows clearly some heavy tails.
+
+```{r stepwise_step_qqplot, fig.width=10, fig.height=6}
 gg_qqplot(step_mod)
 ```
 
+This means we can't trust the hypotesis tests performed by the model,
+and we can't trust the confidence intervals of the coefficients.
+
+Multicollinearity seems not to be a problem, since the VIF of the
+predictors is not too high.
+
 ```{r stepwise_step_vif, fig.width=10, fig.height=6}
-vif(step_mod, type = "predictor")
+vif(step_mod)
 ```
+
+Here it is the Cook's distance plot, that shows the influence of each
+observation on the model, and the evenutal list of influential observations.
 
 ```{r stepwise_step_cook, fig.width=10, fig.height=6}
 influenceIndexPlot(step_mod, "cook")
 
-# TODO not sure it works since sampled
-# cooksd <- cooks.distance(step_mod)
-# influential <- as.numeric(names(cooksd)[(cooksd > 0.004)])
-# trail1[influential, ]
-augment(step_mod) |>
-  arrange(desc(.cooksd)) |>
-  filter(.cooksd > 0.004) |>   # TODO 0.5
-  data.frame()
+cooksd <- cooks.distance(step_mod)
+influential <- as.numeric(names(cooksd)[(cooksd > 0.5)])
+trail1[influential, c("race_id", "distance", "elevation_gain", "time", "name")]
+
+# TODO decide
+
+# augment(step_mod) |>
+#   mutate(idx = row_number()) |>
+#   arrange(desc(.cooksd)) |>
+#   filter(.cooksd > 0.5) |>   # TODO 0.5
+#   data.frame()
+
 ```
+
+#### Ridge
+
+The next model we can try is a ridge regression, that is a linear model
+that minimizes the sum of the squared errors, plus a penalty term
+that is proportional to the sum of the squared coefficients (L2 penalty).
+The penalty act as a regularization term, that penalizes the model
+for having large coefficients, and it's useful to reduce the variance
+of the model, and to avoid overfitting.
+It works by shrinking the coefficients of the predictors towards a common value,
+generally zero, that is the value of the coefficients under the null hypotesis.
+By doing this, it induce a bias in the model, but it might be a good tradeoff
+if the variance is reduced enough.
+
+Here we fit a ridge regression using cross validation to select the
+best value of the regularization parameter $\lambda$.
+The cross validation is performed using the Mean Squared Error (MSE)
+(on the log of the time) as goodness of fit criteria.
+
+```{r ridge}
+cv_ridge <- cv.glmnet(time_formula_full, data = trail1, alpha = 0)
+```
+
+Here it is the plot of the cross validation error as a function of
+the regularization parameter $\lambda$. The vertical lines indicate
+the values of $\lambda$ that minimize the cross validation error,
+and the value of $\lambda$ that minimizes the cross validation error
+plus one standard error. The latter is a more conservative choice,
+that should lead to a model with less variance, and it's usually
+preferred.
+
+```{r ridge_cv_plot, fig.width=12, fig.height=12}
+# cross validation plot
+plot(cv_ridge)
+```
+
+Here, instead, it's the plot of the coefficients of the model as a function
+of the regularization parameter $\lambda$. The vertical line indicate
+the values of $\lambda$ that minimize the cross validation error plus
+one standard error.
+
+The path plot helps to understand which are the predictors that are
+more important for the model.
+In this particular case, the most important predictors are the
+`log(distance)`, the `log1p(elevation_gain)`, the `runner_continent`,
+the `elevation_gain_res`, the `gender`, and the `terrain_type_roads`.
+
+```{r ridge_path_plot, fig.width=12, fig.height=12}
+# path plot
+gg_pathplot(cv_ridge, max_overlaps = 10)
+```
+
+As shown by the previous plots, the optimal value of $\lambda$ is
+`r round(cv_ridge$lambda.1se, 2)`. It is particularly small,
+so the regularization is not very strong, and the coefficients
+are almost the same as the ones that a classic linear regression
+would have estimated.
+
+The estimated coefficients of the model are the following
+(remember that the predictors are scaled in such a way that
+they will have standard deviation equal to 1, but keep the same mean,
+before fitting the model, so the coefficients are not directly comparable
+with the coefficients of the previous models):
+
+```{r ridge_coef}
+coef(cv_ridge, s = "lambda.1se")
+```
+
+#### Lasso
+
+The next model we can try is a lasso regression, that is a linear model
+that minimizes the sum of the squared errors, plus a penalty term
+that is proportional to the sum of the absolute values of the coefficients
+(L1 penalty).
+The motivation is the same of the ridge regression, but the L1 penalty
+has a different effect on the coefficients, since it tends to shrink
+some of them to exactly zero (differently from ridge, where the coefficients
+are only shrunk towards zero, almost never exactly zero).
+This means that the lasso regression can be used also for feature selection,
+since the coefficients of the predictors that are not useful for the model
+will be shrunk to zero, and the model will not use them.
+
+Here we fit a lasso regression using cross validation to select the
+best value of the regularization parameter $\lambda$.
+The cross validation is performed using the Mean Squared Error (MSE)
+(on the log of the time) as goodness of fit criteria.
+
+```{r lasso}
+cv_lasso <- cv.glmnet(time_formula_full, data = trail1, alpha = 1)
+```
+
+Here it is the plot of the cross validation error as a function of
+the regularization parameter $\lambda$.
+The intrepretation is the same as before, and the optimal value of
+$\lambda$ is choosen as the one that minimizes the cross validation error
+plus one standard error.
+Differently from before, the top axis shows the number of predictors
+that are not shrunk to zero by the lasso regression, for each value of
+$\lambda$.
+
+```{r lasso_cv_plot, fig.width=12, fig.height=12}
+# cross validation plot
+plot(cv_lasso)
+```
+
+Here, instead, it's the plot of the coefficients of the model as a function
+of the regularization parameter $\lambda$.
+
+The path plot helps to understand which are the predictors that are
+more important for the model.
+In this particular case, the most important predictors are the
+`log(distance)`, the `log1p(elevation_gain)`, the `runner_continent`,
+the `gender` and the `terrain_type_roads`.
+
+```{r lasso_path_plot, fig.width=12, fig.height=12}
+gg_pathplot(cv_lasso)
+```
+
+```{r lasso_coef}
+# coef(lasso, s = "lambda.min")
+# coef(lasso, s = "lambda.1se")
+```
+
+
+#### Splines
+
+```{r splines}
+time_formula_splines <- with(trail1, log(time) ~ s(distance)
+                                               + s(elevation_gain)
+                                               + s(elevation_change)
+                                               + s(elevation_gain_res)
+                                               + s(terrain_type_roads)
+                                               + s(terrain_type_tracks)
+                                               + terrain_type
+                                               + s(elevation_max)
+                                               + s(elevation_delta)
+                                               + s(longest_ascent)
+                                               + s(longest_descent)
+                                               + weather
+                                               + s(temperature_max)
+                                               + s(temperature_delta)
+                                               + s(rain_sum)
+                                               + s(wind_speed_max)
+                                               + s(age)
+                                               + gender
+                                               + runner_continent
+                                               + s(distance, by = gender))
+
+time_formula_splines <- with(trail1, log(time) ~ s(distance)
+                                          + s(elevation_gain)
+                                          + s(elevation_change)
+                                          + s(elevation_gain_res)
+                                          + terrain_type
+                                          + s(elevation_max)
+                                          + s(longest_ascent)
+                                          + weather
+                                          + s(temperature_max)
+                                          + s(rain_sum)
+                                          + s(wind_speed_max)
+                                          + s(age)
+                                          + gender
+                                          + runner_continent
+                                          + s(distance, by = runner_continent))
+
+gam_mod <- gam(time_formula_splines, data = trail1)
+summary(gam_mod)
+plot(gam_mod)
+gam.check(gam_mod)
+```
+
+```{r splines_test, fig.width=12, fig.height=12, error=TRUE}
+
+
+```
+
+
+
+### residuals correlation
+
+TODO
+
+by analysing the residuals of the model we can see that there is a clear
+
+indep/ uncorr assumption not satisfied
+
+data is clustered and we don't have the cluster variable
+
+results are clustered by race, and races might be harder or easier
+depending on several factors
+eg:
+exposed passages in the mountains where need to slow down
+difficult roads
+team/relays
+famous races with restricted participants (all good runners)
+particularly hilly races
+
+
+systematically over/under estimate times of some races
+
+show plot
+
+moreover the decision to not include rank was wrong in retrospect maybe
+
+because it's likely we are overestimating the time of the winners
+and underestimating the time of the last runners
+the  problem is not easy to include
+
+
+
+-------------------------
+
+
+now the question is what's causin this .
+
+TODO
+
+-------------------------
+
 
 We can see that there are residuals consistently above or below zero,
 for the same race. (TODO)
@@ -1498,93 +1770,7 @@ augment(step_mod) |>
   geom_hline(yintercept = 0, color = "red", linetype = "dashed")
 ```
 
-#### Ridge
 
-```{r ridge}
-cv_ridge <- cv.glmnet(time_formula_full, data = trail1, alpha = 0)
-```
-
-```{r ridge_cv_plot, fig.width=12, fig.height=12}
-# cross validation plot
-plot(cv_ridge)
-```
-
-```{r ridge_path_plot, fig.width=12, fig.height=12}
-# path plot
-gg_pathplot(cv_ridge, max_overlaps = 10)
-```
-
-#### Lasso
-
-```{r lasso}
-cv_lasso <- cv.glmnet(time_formula_full, data = trail1, alpha = 1)
-```
-
-```{r lasso_cv_plot, fig.width=12, fig.height=12}
-# cross validation plot
-plot(cv_lasso)
-```
-
-```{r lasso_path_plot, fig.width=12, fig.height=12}
-gg_pathplot(cv_lasso)
-```
-
-```{r lasso_coef}
-# coef(lasso, s = "lambda.min")
-# coef(lasso, s = "lambda.1se")
-```
-
-
-#### Splines
-
-```{r splines}
-time_formula_splines <- with(trail1, log(time) ~ s(distance)
-                                               + s(elevation_gain)
-                                               + s(elevation_change)
-                                               + s(elevation_gain_res)
-                                               + s(terrain_type_roads)
-                                               + s(terrain_type_tracks)
-                                               + terrain_type
-                                               + s(elevation_max)
-                                               + s(elevation_delta)
-                                               + s(longest_ascent)
-                                               + s(longest_descent)
-                                               + weather
-                                               + s(temperature_max)
-                                               + s(temperature_delta)
-                                               + s(rain_sum)
-                                               + s(wind_speed_max)
-                                               + s(age)
-                                               + gender
-                                               + runner_continent
-                                               + s(distance, by = gender))
-
-time_formula_splines <- with(trail1, log(time) ~ s(distance)
-                                          + s(elevation_gain)
-                                          + s(elevation_change)
-                                          + s(elevation_gain_res)
-                                          + terrain_type
-                                          + s(elevation_max)
-                                          + s(longest_ascent)
-                                          + weather
-                                          + s(temperature_max)
-                                          + s(rain_sum)
-                                          + s(wind_speed_max)
-                                          + s(age)
-                                          + gender
-                                          + runner_continent
-                                          + s(distance, by = runner_continent))
-
-gam_mod <- gam(time_formula_splines, data = trail1)
-summary(gam_mod)
-plot(gam_mod)
-gam.check(gam_mod)
-```
-
-```{r splines_test, fig.width=12, fig.height=12, error=TRUE}
-
-
-```
 
 
 ### Compare models
