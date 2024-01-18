@@ -8,7 +8,6 @@ output:
     toc: true
     number_sections: false
     toc_depth: 4
-    # code_folding: show
 ---
 
 ## Introduction
@@ -54,10 +53,8 @@ library(broom)
 library(patchwork)
 library(qqplotr)
 library(glmnetUtils)
-
 library(splines)
 library(effects)
-
 library(mgcv)
 library(car)
 library(nnet)
@@ -273,6 +270,12 @@ regr_errors <- function(y, y_hat) {
        mape = mape(y, y_hat))
 }
 
+count_errors <- function(y, y_hat) {
+  list(mse = mse(y, y_hat),
+       rmse = rmse(y, y_hat),
+       mae = mae(y, y_hat))
+}
+
 build_error_table <- function(...) {
   args <- list(...)
   error_table <- matrix(ncol = length(args), nrow = length(unlist(args[[1]])))
@@ -397,8 +400,9 @@ trail <- trail_clean |>
   filter(!(race_id %in% races_to_drop))
 ```
 
-It's better to keep only the variables of interest, so we can proceed
-to drop some of the variables:
+It's better to keep only the variables of interest, so later we will proceed
+to drop some of the variables, depending also on the particular analysis
+that we will be conducting. Here there are some considerations:
 
 * `name`, `subname`, and `url`: not useful for predicion. In principle they
   could be used to extract some information from internet, but in case
@@ -406,8 +410,8 @@ to drop some of the variables:
 * `date`: might be interesting to understand if there is some trend in
   the finishing time, but the idea of this analysis is to predict the
   time using characteristic of the race, or of the runner.
-* `start_time`: we can expect that it not useful to predict the final time.
-* `time_limit`: as we have seen in the initial analysis that it is quite noisy.
+* `start_time`: we can expect that it is not useful to predict the final time.
+* `time_limit`: as we have seen in the initial analysis, it is quite noisy.
   Potentially id can help predict the final time, but I prefer not to use it,
   also because the models that we will fit could also be used to find a
   reasonable time limit.
@@ -418,7 +422,8 @@ to drop some of the variables:
 * `itra_points`, `mountain_level` and `finisher_level`: these are variables
   computed with some algorithm, based on the races characteristics and
   would not be interesting to use them to predict the final time, specifically
-  because they are not interpretable.
+  because they are not interpretable. However, `itra_points` will be analyzed
+  later.
 * `city` and `nation`: these are really big categorical variables, and
   in principle could be useful to predict the final time, but it
   reasonable to assume that the other variables already capture the
@@ -433,10 +438,14 @@ to drop some of the variables:
   characteristic of the race, and my goal is to predict the time
   basing only on the race and runner information.
 
-Note that `race_id`, `date`, and `rank` are keeped to be able to recover
-all the races information, and to perform a more in depth analysis later.
+Note that `race_id` is kept to be able to recover all the races information,
+and to eventually perform a more in depth analysis later.
+
 
 ## Time analysis
+
+In this section we will focus on modeling the finishing time, and
+later we will try to model the finishing time of the winner.
 
 ### Missing values
 
@@ -445,6 +454,8 @@ num_rows <- trail |> nrow() |> scales::comma()
 ```
 
 The dataset contains some missing values, that we need to take care of.
+In particular, we will perform a missing data analysis, to understand
+if the missing values are missing at random, and if we can drop them.
 
 #### Time
 
@@ -514,8 +525,9 @@ trail |>
        fill = "Missing ranking")
 ```
 
-They doesn't seem to be related to the distance, and it's a good news,
-however it's not sufficient to say that they are missing at random.
+They doesn't seem to be related to the distance (and neither with the date),
+and it's a good news, however it's not sufficient to say that they
+are missing at random.
 
 #### Distance
 
@@ -790,8 +802,6 @@ values in the `nationality` predictor.
 
 Many of these missing values are due to the fact that the ranking is missing,
 as explained in the `time` section.
-And other are due to the fact that the ranking is missing,
-as explained in the `time` section.
 And others are due to the fact that the information reported were either
 not complete, or not reasonable (eg. age > 120).
 
@@ -939,7 +949,13 @@ take the following decisions:
   with `terrain_type_tracks`, we can drop `terrain_type_paths`.
   Moreover, we can create a new categorical version of this variable,
   with 4 levels: `road`, `path`, `track`, `mixed`, to indicate which
-  is the most common terrain type of the race.
+  is the most common terrain type of the race. This last step should be
+  particularly good considering that the `terrain_type_*` predictors
+  where initially quite noisy, and in the previous section of the
+  analysis we have performed a correction of the incorrect values,
+  by making sure that the values of the `terrain_type_*` predictors
+  sum to 1. The new categorical predictor should help cover the noise
+  introduced, and hopefully capture a good amount of information.
 5. The **nationality** variable has many levels
   (`r length(unique(trail_clean$nationality))`). A good idea may be to group
   them by continent.
@@ -963,19 +979,17 @@ take the following decisions:
 #### Elevation gain residuals
 
 We can model the relationship between the elevation gain and the distance
-using a generalized additive model (GAM). Since elevation gain is an
+using a simple linear model. Since elevation gain is an
 always positive variable, and it's distribution is skewed to the right,
 we can use the log of the elevation gain as the response variable.
-The choice of the spline function is based on the fact that the relationship
-between the two variables is not linear, and that the smoothings spline
-offers a good flexibility, and the harder interpretability is not a problem
-in this case.
-
-An important point is to fit the model only on the train dataset, to avoid
-data leakage. Moreover, since the `trail` dataset contains multiple times
-the same distance-elevation pair (since it contains the results
-of multiple runners for the same race), we need to keep only one of them,
-otherwise we would be weighting more the races with more participants.
+The following scatterplots show the relationship between the elevation gain
+and the distance, first in the original scale, and then using log
+transformations. The response variable it's perfect for the classic
+log transformation, since it's always positive, and it's distribution
+is skewed to the right.
+The last plot shows the relationship between the log of the distance and the
+log of the elevation gain is quite linear, so we will proceed to fit a
+linear model using the log of the two variables.
 
 ```{r elevation_gain_residuals1, fig.width=10, fig.height=6}
 p1 <- trail1 |>
@@ -1005,8 +1019,14 @@ p3 <- trail1 |>
 p1 + p2 + p3
 ```
 
-```{r elevation_gain_residuals2}
-fit_elevation_mod <- function(train_df, test_df) {
+An important point is to fit the model only on the train dataset, to avoid
+data leakage. Moreover, since the `trail` dataset contains multiple times
+the same distance-elevation pair (since it contains the results
+of multiple runners for the same race), we need to keep only one of them,
+otherwise we would be weighting more the races with more participants.
+
+```{r elevation_gain_residuals2, fig.width=10, fig.height=6}
+fit_elevation_mod <- function(train_df, test_df, residual_diagnostic = FALSE) {
   elev_train <- train_df |>
     distinct(race_id, .keep_all = TRUE) |>
     select(distance, elevation_gain)
@@ -1016,20 +1036,27 @@ fit_elevation_mod <- function(train_df, test_df) {
     distinct(race_id, .keep_all = TRUE) |>
     select(distance, elevation_gain)
 
-  lm(log1p(elevation_gain) ~ ns(distance, df = 8), data = elev_train)
+  # fit model
+  mod <- lm(log1p(elevation_gain) ~ log(distance), data = elev_train)
+
+  if (residual_diagnostic) {
+    print(summary(mod))
+    print(ggResidualPlots(mod, frac = 0.6))
+    print(gg_qqplot(mod, frac = 0.6))
+  }
+
+  return(mod)
 }
 
-elev_mod <- fit_elevation_mod(trail1, trail1_test)
+elev_mod <- fit_elevation_mod(trail1, trail1_test, residual_diagnostic = TRUE)
 ```
 
-```{r elevation_gain_residuals3, fig.width=10, fig.height=6}
-# TODO: vif, plot, summary, etc.
-summary(elev_mod)
-# ggResidualPlots(elev_mod)
-# gg_qqplot(elev_mod)
-# plot(elev_mod, shade = TRUE)
-plot(effect("ns(distance, df = 8)", elev_mod))
-```
+The model captures `r round(summary(elev_mod)$r.squared, 2) * 100`% of the
+variability of the log of the elevation gain, and the residuals seems mostly
+fine (little curvature at the extremes), except for the normality
+assumption, that is not satisfied, as can be seen from the QQ-plot.
+However, it's not a big problem, since we are more interested in
+predicting the elevation gain, rather than doing inference on the model.
 
 #### Transform dataset
 
@@ -1116,27 +1143,17 @@ trail1 |>
   ggcorr(label = TRUE, hjust = 0.85, size = 3, layout.exp = 2)
 ```
 
-```{r free_memory, include=FALSE, cache=FALSE}
-# TODO
-# rm(trail_clean)
-# rm(elev_train)
-# rm(elev_test)
-# gc()
-```
-
 ### Data visualization
 
-We can visualize the relationship between some of the variables
-and the response (and its transformations) to get a better understanding of
-the data.
-
-TODO: decide sample fraction
+We can visualize the relationship between some of the predictors (considering
+also some interactions) and the response (and its transformations) to get
+a better understanding of the data.
 
 ```{r eda1, fig.width=10, fig.height=10}
 # plot relationships of race characteristics with time
 trail1 |>
   distinct(race_id, .keep_all = TRUE) |>
-  sample_frac(0.2) |>
+  sample_frac(0.05) |>
   select(distance, elevation_gain, elevation_change, elevation_gain_res,
          terrain_type, elevation_max, elevation_delta, longest_ascent,
          weather, temperature_max, temperature_delta,
@@ -1155,7 +1172,7 @@ trail1 |>
 
 # plot relationships of runner characteristics with time
 trail1 |>
-  sample_frac(0.1) |>
+  sample_frac(0.05) |>
   select(age, gender, runner_continent, time) |>
   plot_relationships("time")
 ```
@@ -1224,15 +1241,21 @@ either becoming stronger or weaker.
 We want to model the time to finish the race expressed in hours.
 It's a always positive variable, and it's positively skewed.
 
-This might suggest to use a log transformation.
+This suggests to use a log transformation, that takes care of both
+these issues.
 
 #### Formula
 
-TODO try
-* terrain_type_tracks * log(distance)
-* terrain_type_paths * log(distance)
-
-TODO: eda on log(time) for all the variables
+We start by defining the null and full formulas for the models,
+so that we can define them once and use for many the models.
+The null formula includes only the intercept, while the full formula
+includes all the interesting predictors, some transformation of the predictors,
+and some interactions. Note that the full formula was defined in an iterative
+manner, by adding predictors and observing the residuals.
+For example the distance squared has been added because without it
+there seemed to be an unexplained quadratic relationship between the
+distance and the time. The same for other predictors.
+This formula will be useful as parameter for the model selection procedure.
 
 ```{r formula}
 time_formula_null <- with(trail1, log(time) ~ 1)
@@ -1278,19 +1301,72 @@ base_mod <- lm(log(time) ~ log(distance), data = trail1)
 summary(base_mod)
 ```
 
+The summary is pretty clear: the model explains
+`r round(summary(base_mod)$r.squared, 2) * 100`% of the variability of the
+log of the time. This result was quite expected, since the distance is
+of course the most important predictor for the time.
+
+Next we can inspect the residuals of the model.
+There is a clear quadratic pattern in the residuals, that is not random.
+And also the heteroschedasticity assumption seems not to be satisfied,
+in fact the variability of the residuals seems to decrease with the
+predicted value.
+
 ```{r baseline_model_res_plot, fig.width=10, fig.height=6}
 ggResidualPlots(base_mod, frac = 0.3)
 ```
+
+The residuals are also far from being normally distributed, as can be seen
+from the QQ-plot.
 
 ```{r baseline_model_qqplot, fig.width=10, fig.height=6}
 gg_qqplot(base_mod)
 ```
 
-```{r baseline_model_infl, fig.width=10, fig.height=6}
-influenceIndexPlot(base_mod, "cook")
+The coefficient of the model are:
+
+```{r baseline_model_coef}
+cfs <- coef(base_mod)
+cfs
 ```
 
+The intrepretation of the intercept coefficient is that the expected
+value for the time when the distance is 1km is
+$e^{`r round(cfs[1], 2)`} = `r round(exp(cfs[1]), 2)`$ hours
+(`r round(exp(cfs[1]), 2) * 60` minutes).
+And honestly it's a pretty reasonable time.
+
+The interpretation of the coefficient of the distance is that the expected
+value for the logarithm of the time increases by `r round(cfs[2], 2)`
+for every one unit increase in the logarithm of the distance.
+Equivalently, the expected value for the time increases by a multiplicative
+factor of $e^{`r round(cfs[2], 2)`} = `r round(exp(cfs[2]), 2)`$
+for every one unit increase in the logarithm of the distance.
+Approximately this means that the expected value for the time
+increases by `r round(cfs[2], 2)`% for every one 1% increase in the
+distance in km.
+
+To improve this model, to try to improve the residuals, and its predicion
+quality, we can try to add some predictors. For this purpose,
+we can try an automated model selection procedure, that will try to
+find the best predictors to include in the model, also considering
+the relatively large amount of predictors.
+
 #### Stepwise selection
+
+Selecting the best model is not an easy task, especially when there are
+many predictors. A relatively efficient way to find a good model is to
+perform a stepwise selection of the predictors, guided by some goodness
+of fit criteria penalized by the number of predictors.
+To maximize the space of possible models explored, we can use the bidirectional
+algorithm. We make it start from the null model (intercept only), and let
+it use at most the predictors included in the `formula_full` previously defined.
+The algorithm will automatically stop when it is unable to find a better
+model.
+
+Following the principle of parsimony, in accordance with the Occam's razor,
+to maximize the interpretability of the model,
+we will use the BIC criteria to select the best model.
 
 ```{r stepwise_step}
 step_mod <- step(lm(time_formula_null),
@@ -1746,8 +1822,14 @@ p1 + p2
 
 ## Winner time analysis
 
+TODO
 
 
+
+
+
+TODO: the main part of the analysis is concluded. now we will quickly look
+at itra points and dnf to say if we can find something interesting.
 
 ## ITRA points analysis
 
@@ -1758,17 +1840,70 @@ We can try to model the ITRA points using the other predictors,
 in the dataset to see if we can come up with a reasonable formula,
 effectively reverse engineering the original formula.
 
-
-but first see how good it is for predicting time
-
-
-#### Data preprocessing
+### Data preprocessing
 
 Similarly to the previous analysis, we perform a preprocessing of the
 dataset, to drop the missing values and to add some useful predictors.
 
-(TODO: reasonable to use the previous missing at random analysis since
-itra points highly correlated with time)
+As we will see in the next section, the ITRA points are highly correlated
+with the time, so seems reasonable to assume that the previous missing at random
+analysis (performed in the time analysis section) still provides some good
+insights that the missing at random hypotesis holds for the predictors.
+It makes sense, though, to check if the missing at random assumption
+holds also for the actual `itra_points` variable. Knowing that, being it
+the response variable, we can't do anything other than dropping the missing
+values.
+
+```{r missing_itra_points_count, include=FALSE}
+num_races <- trail |>
+  distinct(race_id) |>
+  nrow() |>
+  scales::comma()
+
+num_itra_points_missing <- trail |>
+  distinct(race_id, .keep_all = TRUE) |>
+  filter(is.na(itra_points)) |>
+  nrow() |>
+  scales::comma()
+```
+
+There are `r num_itra_points_missing`/`r num_races` missing values
+in the `itra_points` variable.
+
+One of the main predictors for them should be the distance, so we may try to
+understand if the missing values are related to the distance.
+
+```{r missing_itra_points_analysis1, fig.width=10, fig.height=6}
+# distribution of distance for rows with and without missing values
+trail |>
+  distinct(race_id, .keep_all = TRUE) |>
+  ggplot(aes(x = distance, fill = is.na(itra_points))) +
+  geom_histogram(bins = 30, na.rm = TRUE) +
+  scale_y_continuous(labels = scales::comma) +
+  labs(x = "Distance", y = "Count",
+       title = "Histogram of distance for rows with and without missing values",
+       fill = "Missing values")
+```
+
+They doesn't seem to be related to the distance, and it's a good news.
+
+However it seems that the missing values are more frequent in the last years.
+
+```{r missing_itra_points_analysis2, fig.width=10, fig.height=6}
+# distribution of races without itra_points over time
+trail |>
+  distinct(race_id, .keep_all = TRUE) |>
+  mutate(year = format(date, "%Y")) |>
+  ggplot(aes(x = year, fill = is.na(itra_points))) +
+  geom_bar(position = "fill", na.rm = TRUE) +
+  scale_y_continuous(labels = scales::percent) +
+  labs(x = "Year", y = "Proportion",
+       title = "Proportion of races without ITRA points over time",
+       fill = "Missing ITRA points")
+```
+
+Knowing that it might induce bias in the analysis we proceed to drop
+the missing values.
 
 ```{r itra_points_analysis}
 # select useful columns and drop NAs
@@ -1784,11 +1919,13 @@ trail3 <- trail |>
   mutate(itra_points = as.factor(itra_points))
 ```
 
+### Relationship between ITRA points and time
+
 Before proceeding with the analysis, we can look at the relation between
-the ITRA points and the time, To understand how good the ITRA points are
+the ITRA points and the time, to understand how good the ITRA points are
 for predicting the time.
 
-```{r itra_points_analysis2}
+```{r itra_points_analysis2, fig.width=10, fig.height=6}
 # boxplot of time given itra points
 trail3 |>
   ggplot(aes(x = itra_points, y = log(time))) +
@@ -1805,14 +1942,51 @@ As we can see, the ITRA points is a rather good predictor of the time,
 in fact it explains `r round(summary(time_mod)$r.squared, 2) * 100`% of
 the variance.
 
-Also, the residuals looks quite good, with no evident pattern.
-However, we can see that the residuals are not normally distributed,
+Also, the residuals looks quite good, with no evident pattern, and constant
+variance.
+However, we can see that the they are not normally distributed,
 in fact the QQ-plot shows they have a heavier tail than the normal distribution.
 
 ```{r itra_points_analysis3, fig.width=10, fig.height=6}
 ggResidualPlots(time_mod)
 gg_qqplot(time_mod)
 ```
+
+We can take a closer look at the coefficients of the model, to understand
+how much each additional ITRA point shifts the average time.
+
+```{r itra_points_analysis4}
+cfs <- coef(time_mod)
+round(cfs, 2)
+```
+
+The intercept is `r round(cfs[1], 2)`, meaning that a race that is given 0
+ITRA points is expected to take a time of
+$e^{`r round(cfs[1], 2)`} = `r round(exp(cfs[1]), 2)`$ hours on average.
+
+Here we can see the expected time for each ITRA point.
+
+```{r itra_points_analysis5}
+expected_time <- exp(c(cfs[1], cfs[1] + cfs[-1]))
+round(expected_time, 2)
+```
+
+Each additional ITRA point is associated with an increase of the average time.
+Increasing the ITRA points by 1 has a multiplicative effect on the average
+time (of the previous level):
+
+```{r itra_points_analysis6}
+cfs_eff <- exp(diff(c(0, cfs[-1])))
+round(cfs_eff, 2)
+```
+
+For example going from 3 to 4 ITRA points is associated with an increase
+of the average time of `r round(cfs_eff[4], 2)` times. Equivalently,
+the ratio between the expected times at 4 and 3 ITRA points is
+$\frac{`r round(expected_time[5], 2)`}{`r round(expected_time[4], 2)`} =
+`r round(expected_time[5] / expected_time[4], 2)`$.
+
+### Reverse engineering the ITRA points formula
 
 Now we can proceed with the analysis of the ITRA points.
 First of all we keep just an observation for each race, being `itra_points`
@@ -2054,22 +2228,18 @@ mean(predict_itra_points(itra_mod8, trail3) == trail3$itra_points)
 mean(predict_itra_points(itra_mod8, trail3_test) == trail3_test$itra_points)
 ```
 
-In my head, this could be a reasonable approach, to try to exploit the
+In my head, this could have been a reasonable approach to try to exploit the
 ordering of the ITRA points, but it doesn't seem to work very well.
 Maybe the assumption that the difference between two consecutive values
 is the "same" across the whole range is too strong.
-
-
-
-
-
-
-
-
-
-
-
-
+Thinking harder about it, I realized that a possible problem is the shape
+of the logistic function, which, to output a probability, squashes
+the whole real line into the interval $[0, 1]$, and so, to predict the extremes,
+the linear model (that predicts the log-odds) has to be very confident
+(very high or very low values (log-odds)), and conversely,
+when it's closer to the linear regime (center) of the logistic function,
+small changes in the linear model are enough to change the predicted
+probability by a lot.
 
 
 ## DNF analysis
@@ -2083,9 +2253,7 @@ There are several reasons why a runner gets classified as DNF:
 * Dropped off the race for other reasons (eg. partecipated to the race
   for training purposes with the idea of stopping early).
 
-
-
-#### Data preprocessing
+### Data preprocessing
 
 Similarly to the previous analysis, we perform a preprocessing of the
 dataset, to drop the missing values and to add some useful predictors.
@@ -2208,7 +2376,7 @@ trail4 <- transform_dataset(trail4, elev_mod, nations)
 trail4_test <- transform_dataset(trail4_test, elev_mod, nations)
 ```
 
-#### Modeling
+### Modeling
 
 Since mod
 
@@ -2286,4 +2454,190 @@ table(preds = preds, true = trail4$dnf)
 
 
 ```{r dnf_eval2}
+```
+
+
+TODO: try poisson
+
+Keep only races
+
+```{r dnf_preprocessing_poisson}
+trail4 <- trail4 |>
+  distinct(race_id, .keep_all = TRUE)
+
+dim(trail4)
+```
+
+poisson
+
+```{r dnf_model_poisson}
+pois_mod <- glm(dnf_count ~ distance
+                 + log(distance)
+                 + elevation_gain
+                 + log1p(elevation_gain)
+                 + elevation_change
+                 + elevation_gain_res
+                 + terrain_type_roads
+                 + terrain_type_tracks
+                 + terrain_type
+                 + elevation_max
+                 + elevation_delta
+                 + longest_ascent
+                 + true_participants
+                 + weather
+                 + temperature_max
+                 + temperature_delta
+                 + rain_sum
+                 + log1p(rain_sum)
+                 + wind_speed_max
+                 + terrain_type : log(distance),
+                data = trail4, family = poisson)
+summary(pois_mod)
+```
+
+quasipoisson
+
+```{r dnf_model_quasipoisson}
+qpois_mod <- glm(dnf_count ~ distance
+                 + log(distance)
+                 + elevation_gain
+                 + log1p(elevation_gain)
+                 + elevation_change
+                 + elevation_gain_res
+                 + terrain_type_roads
+                 + terrain_type_tracks
+                 + terrain_type
+                 + elevation_max
+                 + elevation_delta
+                 + longest_ascent
+                 + true_participants
+                 + weather
+                 + temperature_max
+                 + temperature_delta
+                 + rain_sum
+                 + log1p(rain_sum)
+                 + wind_speed_max
+                 + terrain_type : log(distance),
+                 data = trail4, family = quasipoisson)
+summary(qpois_mod)
+```
+
+negative binomial
+
+```{r dnf_model_negbin}
+negbin_mod <- MASS::glm.nb(dnf_count ~ distance
+                 + log(distance)
+                 + elevation_gain
+                 + log1p(elevation_gain)
+                 + elevation_change
+                 + elevation_gain_res
+                 + terrain_type_roads
+                 + terrain_type_tracks
+                 + terrain_type
+                 + elevation_max
+                 + elevation_delta
+                 + longest_ascent
+                 + true_participants
+                 + weather
+                 + temperature_max
+                 + temperature_delta
+                 + rain_sum
+                 + log1p(rain_sum)
+                 + wind_speed_max
+                 + terrain_type : log(distance),
+                 data = trail4)
+summary(negbin_mod)
+```
+
+```{r dnf_aic}
+AIC(pois_mod, negbin_mod)
+BIC(pois_mod, negbin_mod)
+```
+
+TODO: Of course pois and qpois same performance
+
+```{r dnf_eval_poisson}
+# train errors
+err_pois <- regr_errors(trail4$dnf_count, predict(pois_mod, trail4))
+err_qpois <- regr_errors(trail4$dnf_count, predict(qpois_mod, trail4))
+err_negbin <- regr_errors(trail4$dnf_count, predict(negbin_mod, trail4))
+
+build_error_table(pois = err_pois,
+                  qpois = err_qpois,
+                  negbin = err_negbin)
+
+sum(predict(pois_mod, trail4) > trail4$true_participants)
+sum(predict(qpois_mod, trail4) > trail4$true_participants)
+sum(predict(negbin_mod, trail4) > trail4$true_participants)
+
+# test errors
+err_pois <- regr_errors(trail4_test$dnf_count, predict(pois_mod, trail4_test))
+err_qpois <- regr_errors(trail4_test$dnf_count, predict(qpois_mod, trail4_test))
+err_negbin <- regr_errors(trail4_test$dnf_count, predict(negbin_mod, trail4_test))
+
+build_error_table(pois = err_pois,
+                  qpois = err_qpois,
+                  negbin = err_negbin)
+
+sum(predict(pois_mod, trail4_test) > trail4_test$true_participants)
+sum(predict(qpois_mod, trail4_test) > trail4_test$true_participants)
+sum(predict(negbin_mod, trail4_test) > trail4_test$true_participants)
+```
+
+```{r dnf_eval_poisson2}
+y <- trail4$dnf_count
+
+ggplot(mapping = aes(x = y, y = predict(pois_mod, trail4))) +
+  geom_point() +
+  geom_abline(intercept = 0, slope = 1, color = "red") +
+  labs(x = "True dnf_count", y = "Predicted dnf_count",
+       title = "Predicted vs true dnf_count")
+
+ggplot(mapping = aes(x = y, y = predict(qpois_mod, trail4))) +
+  geom_point() +
+  geom_abline(intercept = 0, slope = 1, color = "red") +
+  labs(x = "True dnf_count", y = "Predicted dnf_count",
+       title = "Predicted vs true dnf_count")
+
+ggplot(mapping = aes(x = y, y = predict(negbin_mod, trail4))) +
+  geom_point() +
+  geom_abline(intercept = 0, slope = 1, color = "red") +
+  labs(x = "True dnf_count", y = "Predicted dnf_count",
+       title = "Predicted vs true dnf_count")
+```
+
+```{r dnf_eval_poisson22}
+y <- trail4_test$dnf_count
+
+ggplot(mapping = aes(x = y, y = predict(pois_mod, trail4_test))) +
+  geom_point() +
+  geom_abline(intercept = 0, slope = 1, color = "red") +
+  labs(x = "True dnf_count", y = "Predicted dnf_count",
+       title = "Predicted vs true dnf_count")
+
+ggplot(mapping = aes(x = y, y = predict(qpois_mod, trail4_test))) +
+  geom_point() +
+  geom_abline(intercept = 0, slope = 1, color = "red") +
+  labs(x = "True dnf_count", y = "Predicted dnf_count",
+       title = "Predicted vs true dnf_count")
+
+ggplot(mapping = aes(x = y, y = predict(negbin_mod, trail4_test))) +
+  geom_point() +
+  geom_abline(intercept = 0, slope = 1, color = "red") +
+  labs(x = "True dnf_count", y = "Predicted dnf_count",
+       title = "Predicted vs true dnf_count")
+```
+
+```{r dnf_eval_poisson3, fig.width=10, fig.height=25}
+ggResidualPlots(pois_mod)
+gg_qqplot(pois_mod)
+
+ggResidualPlots(qpois_mod)
+gg_qqplot(qpois_mod)
+
+ggResidualPlots(negbin_mod)
+gg_qqplot(negbin_mod)
+```
+
+```{r dnf_eval_poisson4}
 ```
