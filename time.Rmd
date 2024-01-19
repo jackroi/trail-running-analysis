@@ -42,7 +42,8 @@ understand if we can predict the number of DNFs.
 
 ```{r setup, include=FALSE, cache=FALSE}
 knitr::opts_chunk$set(echo = TRUE, cache = TRUE, cache.lazy = FALSE,
-                      autodep = TRUE, error = TRUE)
+                      autodep = TRUE, error = TRUE, message=FALSE,
+                      warning=FALSE)
 knitr::dep_auto()
 ```
 
@@ -487,7 +488,7 @@ Missing values for `time` happens for three main reasons:
 One of the main predictors for the final time is the distance, so we may try to
 understand if the missing values are related to the distance.
 
-```{r missing_time_analysis}
+```{r missing_time_analysis, fig.width=10, fig.height=6}
 trail |>
   ggplot(aes(x = distance, fill = is.na(time))) +
   geom_histogram(bins = 30, na.rm = TRUE) +
@@ -707,7 +708,7 @@ To better understand the randomness of the missing values, we can plot
 the distribution of the missing values over time, and the distribution
 of the time for the missing and not missing values.
 
-```{r missing_elevation_analysis2}
+```{r missing_elevation_analysis2, fig.width=10, fig.height=6}
 # histogram of date by missing elevation_max
 trail |>
   ggplot(aes(x = date, fill = is.na(elevation_max))) +
@@ -908,7 +909,6 @@ trail1 <- trail1 |>
 dim(trail1)[1]
 ```
 
-TODO: decide what to do with sample
 
 For the analysis we can work on a fraction of the data, to speed up the
 computation.
@@ -1650,18 +1650,17 @@ with the coefficients of the previous models, such as `step_mod`):
 ```{r lasso_coef}
 cfs <- cbind(coef(cv_ridge, s = "lambda.1se"), coef(cv_lasso, s = "lambda.1se"))
 colnames(cfs) <- c("ridge", "lasso")
-# format(round(cfs, 5), scientific = FALSE) TODO
 cfs
 ```
 
 By watching the lasso coefficients, we can see that the lasso regression
 differ from the stepwise regression selected model.
-<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<< TODO
+The shared coefficients are the for the most in accordance.
+
+Here there are the stepwise regression coefficients for comparison:
+
 ```{r lasso_coef_diff}
-stepwise_coefs <- coef(step_mod)
-lasso_coefs <- as.matrix(coef(cv_lasso, s = "lambda.1se"))
-coefs_comparison <- data.frame(stepwise = stepwise_coefs, lasso = lasso_coefs)
-coefs_comparison
+coef(step_mod)
 ```
 
 
@@ -1706,11 +1705,21 @@ The summary of the model shows that the model explains
 log of the time.
 The smooth terms are all deemed significant.
 
-```{r splines_plot1}
+```{r splines_plot1, fig.width=10, fig.height=8}
 plot(gam_mod, scale = 0, pages = 3, shade = TRUE)
 ```
 
-The plots of the effects TODO <<<<<<<<<<<<<<<<<<<<<<<<<<<
+Some considerations:
+* It caputres the logarithmic relationship between the distance and the log of
+  the time.
+* It shows an interesting increase when the elevation gain is larger
+  then expected.
+* The elevation gain seems to have a strange effect.
+* The elevation max increase significantly the time when it's larger
+  really large, where the oxygen is much lower.
+* Lower and higher temperatures increase the time.
+* The rain pattern is likely an overfit of the data, since it seems strange.
+* The age increase the log of the time almost linearly.
 
 
 We can inspect the residuals to validate the assumptions of the model.
@@ -2061,10 +2070,6 @@ for a 5 hour run, and an error of 4 hours for a 24 hour run.
 That's honestly not bad, considering that the model is trained
 on a dataset of really different races.
 
-TODO: talk more about results ?
-
-TODO: can I also plot the predicion intervals?
-
 #### True and predicted time
 
 We can plot the true time vs the predicted time for each model,
@@ -2262,7 +2267,6 @@ Now we can use the lasso model to predict the time for the example data.
 
 ```{r example_pred_time}
 exp(predict(cv_lasso, new_data, s = "lambda.1se"))
-# TODO add other models
 ```
 
 
@@ -2351,12 +2355,14 @@ We can start by fitting the same reasonable baseline as before.
 ```{r baseline_model_winner}
 base_mod_w <- lm(log(time) ~ log(distance), data = trail2)
 summary(base_mod_w)
+compareCoefs(base_mod_w, base_mod, pvals = TRUE)
 ```
-TODO
-The summary is pretty clear: the model explains
-`r round(summary(base_mod_w)$r.squared, 2) * 100`% of the variability of the
-log of the time. This result was quite expected, since the distance is
-of course the most important predictor for the time.
+
+The coefficients of the model changed, of course, since the winner is
+expected to run faster than the average runner.
+The coefficients are strange, in the sense that as the distance
+increases, the time increases more for the winner than the average runner.
+But the intercept is better for the winner.
 
 Next we can inspect the residuals of the model.
 There is a clear quadratic pattern in the residuals, that is not random.
@@ -2375,35 +2381,6 @@ from the QQ-plot.
 gg_qqplot(base_mod_w)
 ```
 
-The coefficient of the model are:
-
-```{r baseline_model_coef_winner}
-cfs <- coef(base_mod_w)
-cfs
-```
-
-The intrepretation of the intercept coefficient is that the expected
-value for the time when the distance is 1km is
-$e^{`r round(cfs[1], 2)`} = `r round(exp(cfs[1]), 2)`$ hours
-(`r round(exp(cfs[1]), 2) * 60` minutes).
-And honestly it's a pretty reasonable time.
-
-The interpretation of the coefficient of the distance is that the expected
-value for the logarithm of the time increases by `r round(cfs[2], 2)`
-for every one unit increase in the logarithm of the distance.
-Equivalently, the expected value for the time increases by a multiplicative
-factor of $e^{`r round(cfs[2], 2)`} = `r round(exp(cfs[2]), 2)`$
-for every one unit increase in the logarithm of the distance.
-Approximately this means that the expected value for the time
-increases by `r round(cfs[2], 2)`% for every one 1% increase in the
-distance in km.
-
-To improve this model, to try to improve the residuals, and its predicion
-quality, we can try to add some predictors. For this purpose,
-we can try an automated model selection procedure, that will try to
-find the best predictors to include in the model, also considering
-the relatively large amount of predictors.
-
 #### Stepwise selection
 
 Now we try the bidirectional stepwise approach.
@@ -2417,7 +2394,12 @@ step_mod_w <- step(lm(time_formula_null),
                  k = log(nrow(trail2)))
 ```
 
-TODO same or not
+The coefficient with respect to the average runner model are really similar
+and that's honestly quite unexpected.
+
+```{r compare_coef_step_winner}
+compareCoefs(step_mod_w, step_mod, pvals = TRUE)
+```
 
 Here there are the steps performed by the algorithm:
 
@@ -2437,7 +2419,7 @@ summary(step_mod_w)
 We need to perform the inspection of the residuals for validating
 the model assumptions.
 
-There is no sign of eteroschedasticity, and also there is no sign of
+There is only small evidence of eteroschedasticity, and also there is no sign of
 unexplained patterns in the residuals.
 
 ```{r stepwise_step_plot_winner, fig.width=12, fig.height=20}
@@ -2451,25 +2433,11 @@ as can be seen from the QQ-plot, that shows clearly some heavy tails.
 gg_qqplot(step_mod_w)
 ```
 
-This means we can't trust the hypotesis tests performed by the model,
-and we can't trust the confidence intervals of the coefficients.
-
 Multicollinearity seems not to be a problem, since the VIF of the
 predictors is not too high.
 
 ```{r stepwise_step_vif_winner, fig.width=10, fig.height=6}
 vif(step_mod_w)
-```
-
-Here it is the Cook's distance plot, that shows the influence of each
-observation on the model, and the evenutal list of influential observations.
-
-```{r stepwise_step_cook_winner, fig.width=10, fig.height=6}
-influenceIndexPlot(step_mod_w, "cook")
-
-cooksd <- cooks.distance(step_mod_w)
-influential <- as.numeric(names(cooksd)[(cooksd > 0.5)])
-trail2[influential, c("race_id", "distance", "elevation_gain", "time")]
 ```
 
 We can take a look again to the coefficients of the model, with their
@@ -2507,17 +2475,12 @@ of the regularization parameter $\lambda$.
 gg_pathplot(cv_lasso_w)
 ```
 
-As shown by the previous plots, the optimal value of $\lambda$ is
-`r round(cv_lasso_w$lambda.1se, 2)`. It is definitely bigger than the one
-of the ridge regression. It is able to set to zero
-`r sum(coef(cv_lasso_w, s = "lambda.1se") == 0)` coefficients. Not so many,
-confirming what seen in the previous models.
+This time lasso picked a much sparser model.
 
 The estimated coefficients of the model are listed in the following table.
 
 ```{r lasso_coef_winner}
-cfs <- coef(cv_lasso_w, s = "lambda.1se")
-# format(round(cfs, 5), scientific = FALSE) TODO
+cfs <- cbind(coef(cv_lasso_w, s = "lambda.1se"), coef(cv_lasso, s = "lambda.1se"))
 cfs
 ```
 
@@ -2609,10 +2572,7 @@ t <- build_error_table(base = err_base,
 round(t, 4)
 ```
 
-The test errors, as we know are more subject to the randomness of the
-sampling procedure, and thus they can display some really high values
-for some models, under unlucky circumstances. However, the models
-perfrom decently well.
+The test errors:
 
 ```{r test_errors_winner}
 # test errors
@@ -2630,21 +2590,22 @@ t <- build_error_table(base = err_base,
 round(t, 4)
 ```
 
-#### True and predicted time
+Also the error committed by the models are pretty similar.
 
-We can plot the true time vs the predicted time for each model,
+#### Possible problem
 
-##### Baseline
-##### Stepwise
-##### Lasso
+Possible reason for not seeing much difference between the 2 models is
+that for memory and computing reasons we had to work on a fraction of the
+data, and thus the models might not have been able to capture the true
+relationship between the predictors and the response variable.
+Moreover, the correlation between the residuals might have played
+a significant role in the analysis.
 
+---
 
-
-
-
-
-TODO: the main part of the analysis is concluded. now we will quickly look
-at itra points and dnf to say if we can find something interesting.
+The main part of the analysis is concluded. Now we will quickly look
+at itra points and DNF to say if we can find something interesting.
+We will be quick, since the analysis is already pretty long.
 
 ## ITRA points analysis
 
@@ -2942,10 +2903,9 @@ itra_mod_all <- multinom(itra_points ~ log(distance) * log1p(elevation_gain)
 summary(itra_mod_all, Wald.ratios = TRUE)
 ```
 
-The significant predictors are:
+The not significant predictors are:
 
 ```{r itra_points_model6_sig}
-# glance(itra_mod_all)
 tidy(itra_mod_all) |>
   filter(p.value > 0.05) |>
   select(term, y.level, p.value)
@@ -3006,16 +2966,6 @@ summary(itra_mod6)
 itra_mod8 <- glm(itra_points_proxy ~ I(distance + elevation_gain/100),
                  data = trail3, family = binomial)
 summary(itra_mod8)
-
-# itra_mod7 <- glm(itra_points_proxy ~ log(distance) * log1p(elevation_gain)
-#                                      + elevation_change
-#                                      + elevation_gain_res
-#                                      + elevation_delta
-#                                      + longest_ascent
-#                                      + terrain_type
-#                                      + terrain_type : log(distance),
-#                  data = trail3, family = quasibinomial)
-# summary(itra_mod7)
 ```
 
 ```{r itra_points_binary_fun}
@@ -3028,8 +2978,6 @@ predict_itra_points <- function(model, data) {
   itra_points
 }
 ```
-
-TODO: accuracy, precision and recall (kinda)
 
 ```{r itra_points_binary_table}
 table(preds = predict_itra_points(itra_mod6, trail3), true = trail3$itra_points)
@@ -3156,11 +3104,6 @@ p4 <- trail4 |>
 p3 + p4
 ```
 
-TODO: Really weird: maybe due to amatures that don't know what they are doing
-for shorter distances, and to professionals that know what they are doing
-for longer distances.
-
-
 ```{r final_size_dnf}
 dim(trail4)
 ```
@@ -3200,33 +3143,10 @@ trail4_test <- transform_dataset(trail4_test, elev_mod, nations)
 
 ### Modeling
 
-Since mod
+First we can try to model the proportion of DNFs.
 
-```{r dnf_model1}
-dnf_mod1 <- trail4 |>
-  distinct(race_id, .keep_all = TRUE) %>%
-  glm(dnf_prop ~ distance
-                 + log(distance)
-                 + elevation_gain
-                 + log1p(elevation_gain)
-                 + elevation_change
-                 + elevation_gain_res
-                 + terrain_type_roads
-                 + terrain_type_tracks
-                 + terrain_type
-                 + elevation_max
-                 + elevation_delta
-                 + longest_ascent
-                 + weather
-                 + temperature_max
-                 + temperature_delta
-                 + rain_sum
-                 + log1p(rain_sum)
-                 + wind_speed_max
-                 + terrain_type : log(distance),
-      data = ., family = binomial)
-summary(dnf_mod1)
-```
+
+
 
 ```{r dnf_model2}
 dnf_mod1 <- glm(dnf ~ distance
@@ -3278,10 +3198,7 @@ table(preds = preds, true = trail4$dnf)
 ```{r dnf_eval2}
 ```
 
-
-TODO: try poisson
-
-Keep only races
+we can try to fit a poisson regression to model the count directly.
 
 ```{r dnf_preprocessing_poisson}
 trail4 <- trail4 |>
@@ -3290,7 +3207,9 @@ trail4 <- trail4 |>
 dim(trail4)
 ```
 
-poisson
+#### Poisson
+
+The estimated standard errors are very small, due to overdispersion.
 
 ```{r dnf_model_poisson}
 pois_mod <- glm(dnf_count ~ distance
@@ -3317,7 +3236,10 @@ pois_mod <- glm(dnf_count ~ distance
 summary(pois_mod)
 ```
 
-quasipoisson
+### Quasipoisson
+
+So it's better to use a quasipoisson model, that confirms the overdispersion.
+And the estimated standard errors are larger.
 
 ```{r dnf_model_quasipoisson}
 qpois_mod <- glm(dnf_count ~ distance
@@ -3344,7 +3266,9 @@ qpois_mod <- glm(dnf_count ~ distance
 summary(qpois_mod)
 ```
 
-negative binomial
+# Negative binomial
+
+Finally we can try a negative binomial model.
 
 ```{r dnf_model_negbin}
 negbin_mod <- MASS::glm.nb(dnf_count ~ distance
@@ -3371,12 +3295,19 @@ negbin_mod <- MASS::glm.nb(dnf_count ~ distance
 summary(negbin_mod)
 ```
 
+The estimated theta coefficient is 1, so it's equivalent to a geometric
+distribution.
+
+We measure the AIC, and BIC of the models (quasipoisson not fitted with maximum
+likelihood, so no AIC and BIC).
+
 ```{r dnf_aic}
 AIC(pois_mod, negbin_mod)
 BIC(pois_mod, negbin_mod)
 ```
 
-TODO: Of course pois and qpois same performance
+We can now test the performance, and as expected the poisson and quasipoisson
+have the same results, since they fitted the same coefficients.
 
 ```{r dnf_eval_poisson}
 # train errors
@@ -3406,7 +3337,13 @@ sum(predict(qpois_mod, trail4_test) > trail4_test$true_participants)
 sum(predict(negbin_mod, trail4_test) > trail4_test$true_participants)
 ```
 
-```{r dnf_eval_poisson2}
+Unfortunately the prediction are really poor.
+One of the reasons is that these models don't allow to predict values
+with an upper bound. And in fact some prediction are above the upper bound
+(number of participants). The upperbound is also dynamic, so it
+changes from race to race.
+
+```{r dnf_eval_poisson2, fig.width=10, fig.height=6}
 y <- trail4$dnf_count
 
 ggplot(mapping = aes(x = y, y = predict(pois_mod, trail4))) +
@@ -3428,7 +3365,7 @@ ggplot(mapping = aes(x = y, y = predict(negbin_mod, trail4))) +
        title = "Predicted vs true dnf_count")
 ```
 
-```{r dnf_eval_poisson22}
+```{r dnf_eval_poisson22, fig.width=10, fig.height=6}
 y <- trail4_test$dnf_count
 
 ggplot(mapping = aes(x = y, y = predict(pois_mod, trail4_test))) +
@@ -3450,16 +3387,28 @@ ggplot(mapping = aes(x = y, y = predict(negbin_mod, trail4_test))) +
        title = "Predicted vs true dnf_count")
 ```
 
+And also the residuals are really poor.
+
 ```{r dnf_eval_poisson3, fig.width=10, fig.height=25}
-ggResidualPlots(pois_mod)
-gg_qqplot(pois_mod)
-
-ggResidualPlots(qpois_mod)
-gg_qqplot(qpois_mod)
-
-ggResidualPlots(negbin_mod)
-gg_qqplot(negbin_mod)
+ggResidualPlots(pois_mod, frac = 0.3)
 ```
 
-```{r dnf_eval_poisson4}
+```{r dnf_eval_poisson33, fig.width=10, fig.height=6}
+gg_qqplot(pois_mod, frac = 0.3)
+```
+
+```{r dnf_eval_poisson4, fig.width=10, fig.height=25}
+ggResidualPlots(qpois_mod, frac = 0.3)
+```
+
+```{r dnf_eval_poisson44, fig.width=10, fig.height=6}
+gg_qqplot(qpois_mod, frac = 0.3)
+```
+
+```{r dnf_eval_poisson5, fig.width=10, fig.height=25}
+ggResidualPlots(negbin_mod, frac = 0.3)
+```
+
+```{r dnf_eval_poisson55, fig.width=10, fig.height=6}
+gg_qqplot(negbin_mod, frac = 0.3)
 ```
