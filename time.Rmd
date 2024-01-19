@@ -10,6 +10,12 @@ output:
     toc_depth: 4
 ---
 
+Data source:
+
+* [Main dataset](https://drive.google.com/file/d/1k0TGbFl3hsLqaaczDWR7dAml_FV9S9Vh/view?usp=sharing)
+* [Nations](https://drive.google.com/file/d/1Lwp5ui7sacyoUlHRJ-mqZmKvw2YUK8ab/view?usp=sharing)
+
+
 ## Introduction
 
 The main goal of this analysis is to build a model to predict the finishing time
@@ -196,7 +202,8 @@ gg_qqplot <- function(model, frac = 1) {
     stat_qq_band() +
     stat_qq_line() +
     stat_qq_point() +
-    labs(x = "Theoretical quantiles", y = "Standardized residuals")
+    labs(x = "Theoretical quantiles", y = "Standardized residuals",
+         title = "Residuals QQ plot")
 }
 
 gg_pathplot <- function(cv_fit, num_coef_breaks = 15, max_overlaps = 20) {
@@ -883,9 +890,14 @@ We can keep apart a fraction of the data to use as test set. This will be
 useful to evaluate the performance of the models on unseen data.
 
 ```{r train_test_split}
+num <- trail1 |>
+  distinct(race_id) |>
+  nrow()
+num <- round(num * 0.25)
+
 # test set
 trail1_test <- trail1 |>
-  sample_frac(0.25)
+  filter(race_id %in% sample(unique(race_id), num))
 
 dim(trail1_test)[1]
 
@@ -1380,7 +1392,7 @@ step_mod <- step(lm(time_formula_null),
 Some considerations:
 
 * The algorithm has selected a model with `r length(coef(step_mod))`
-  coefficients. <<<<<<<<<<<<<<<<<<<<<<<< TODO ???
+  coefficients.
 * The first predictors added are the `log(distance)`,
   the `log1p(elevation_gain)`, the `runner_continent`, and the
   `gender`. This is in accordance to what we have seen in the
@@ -1393,7 +1405,6 @@ Some considerations:
   up to the last step, as can be seen in the next code chunk.
 * The model selected is pretty complex, and it's not easy to interpret
   some of the coefficients.
-* TODO: other ??
 
 ```{r stepwise_step_bic}
 # history of model changes and related BIC change
@@ -1444,16 +1455,67 @@ influenceIndexPlot(step_mod, "cook")
 cooksd <- cooks.distance(step_mod)
 influential <- as.numeric(names(cooksd)[(cooksd > 0.5)])
 trail1[influential, c("race_id", "distance", "elevation_gain", "time")]
-
-# TODO decide
-
-# augment(step_mod) |>
-#   mutate(idx = row_number()) |>
-#   arrange(desc(.cooksd)) |>
-#   filter(.cooksd > 0.5) |>   # TODO 0.5
-#   data.frame()
-
 ```
+
+We can take a look again to the coefficients of the model, with their
+confidence intervals. Remember that since the assumption of normality
+of the residuals is not satisfied, we can't trust the confidence intervals
+(and the hypotesis tests) of the coefficients.
+
+```{r stepwise_step_coef}
+cfs <- coef(step_mod)
+conf_int <- confint(step_mod)
+result <- cbind(cfs, conf_int)
+format(round(result, 4), scientific = FALSE)
+```
+
+The interpretation turns out to be harder than expected, since the
+effect of a single predictor such as `distance` is not easy to
+isolate, due to the presence of several different transformations,
+such as logarithmic and polynomial transformations, and also interactions.
+
+The interpretation of the intercept coefficient is generally the
+expected value for the time when all the predictors are equal to zero.
+However, in this case the intercept is not very meaningful, since
+the predictors will never be all equal to zero.
+
+The model includes 3 different categorical predictors: `terrain_type`,
+`runner_continent`, and gender. The interpretation of their coefficients
+is that they represent the difference in the expected value for the log of
+the time between the reference level and the corresponding level of
+the predictor.
+The reference levels are collected in the intercept coefficient.
+We can see that there are also some "significant" interactions,
+of the categorical predictors `terrain_type`, `runner_continent`,
+and `gender`, with the `log(distance)` predictor. Meaning that the
+effect of increasing the (log) distance on the (log) time is different
+for different levels of these predictors.
+
+The interesting inferences that we can make from the model are the following:
+
+* Runners from different continents have different expected times
+  for short races, and also they have different changes in the expected
+  time when the distance increases. In particular, runners from Asia
+  are the fastest, on average, both for short races, and then also
+  as the distance becomes longer.
+* Females are slower than males for shorter distances, but as the distance
+  increase they increase their time slower than males.
+* Running on paths and tracks is slower than running on roads for short
+  distances. The strange thing is that when the distance grows, running
+  on paths and tracks is associated with a slower increase of the time
+  with respect to running on mixed or road terrains.
+* The age influence negatively the time, in particular for each one unit
+  increase in the age, the time increase by a multiplicative factor of
+  $e^{`r round(cfs["age"], 2)`} = `r round(exp(cfs["age"]), 2)`$.
+* The temperature influence negatively the time, in particular for each
+  one unit increase in the temperature, the time increase by a multiplicative
+  factor of $e^{`r round(cfs["temperature_max"], 2)`} =
+  `r round(exp(cfs["temperature_max"]), 2)`$.
+  At the same time the model shows that races with a larger temperature
+  delta (max - min) are associated with a faster time.
+* Both `distance` and `elevation_gain` have a positive effect on the
+  time, but it's not easy to isolate and interpret the combined effect
+  of the predictors that are transformations of these two variables.
 
 #### Ridge
 
@@ -1586,15 +1648,22 @@ before fitting the model, so the coefficients are not directly comparable
 with the coefficients of the previous models, such as `step_mod`):
 
 ```{r lasso_coef}
-cbind(coef(cv_ridge, s = "lambda.1se"), coef(cv_lasso, s = "lambda.1se"))
+cfs <- cbind(coef(cv_ridge, s = "lambda.1se"), coef(cv_lasso, s = "lambda.1se"))
+colnames(cfs) <- c("ridge", "lasso")
+# format(round(cfs, 5), scientific = FALSE) TODO
+cfs
 ```
 
-Finally we can check if there is any influential observation in the model,
-by looking at the Cook's distance plot.
-TODO also for ridge if works
-```{r lasso_cook, fig.width=10, fig.height=6}
-influenceIndexPlot(cv_lasso, "cook")
+By watching the lasso coefficients, we can see that the lasso regression
+differ from the stepwise regression selected model.
+<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<< TODO
+```{r lasso_coef_diff}
+stepwise_coefs <- coef(step_mod)
+lasso_coefs <- as.matrix(coef(cv_lasso, s = "lambda.1se"))
+coefs_comparison <- data.frame(stepwise = stepwise_coefs, lasso = lasso_coefs)
+coefs_comparison
 ```
+
 
 #### Regression splines
 
@@ -1609,30 +1678,11 @@ if it improves the model.
 
 The following is a formula for predicting the log of the time using
 smoothing splines for many of the most important predictors.
+We didn't include interaction between predictors,
+since adding them made the model too complex, and it
+performance degraded a lot.
 
 ```{r splines, fig.width=10, fig.height=6}
-# TODO remove
-# time_formula_splines <- with(trail1, log(time) ~ s(distance)
-#                                                + s(elevation_gain)
-#                                                + s(elevation_change)
-#                                                + s(elevation_gain_res)
-#                                                + s(terrain_type_roads)
-#                                                + s(terrain_type_tracks)
-#                                                + terrain_type
-#                                                + s(elevation_max)
-#                                                + s(elevation_delta)
-#                                                + s(longest_ascent)
-#                                                + s(longest_descent)
-#                                                + weather
-#                                                + s(temperature_max)
-#                                                + s(temperature_delta)
-#                                                + s(rain_sum)
-#                                                + s(wind_speed_max)
-#                                                + s(age)
-#                                                + gender
-#                                                + runner_continent
-#                                                + s(distance, by = gender))
-
 time_formula_splines <- with(trail1, log(time) ~ s(distance)
                                           + s(elevation_gain)
                                           + s(elevation_change)
@@ -1646,16 +1696,32 @@ time_formula_splines <- with(trail1, log(time) ~ s(distance)
                                           + s(wind_speed_max)
                                           + s(age)
                                           + gender
-                                          + runner_continent
-                                          + s(distance, by = runner_continent))
-
+                                          + runner_continent)
 gam_mod <- gam(time_formula_splines, data = trail1)
 summary(gam_mod)
-plot(gam_mod)
-gam.check(gam_mod)
 ```
 
-TODO: diagnostic
+The summary of the model shows that the model explains
+`r round(summary(gam_mod)$dev.expl, 2) * 100`% of the deviance of the
+log of the time.
+The smooth terms are all deemed significant.
+
+```{r splines_plot1}
+plot(gam_mod, scale = 0, pages = 3, shade = TRUE)
+```
+
+The plots of the effects TODO <<<<<<<<<<<<<<<<<<<<<<<<<<<
+
+
+We can inspect the residuals to validate the assumptions of the model.
+The residuals seems to be pretty random, and there is no clear pattern
+to be modeled, nor there is any sign of heteroschedasticity.
+However, the residuals are still far from being normally distributed,
+as can be seen from the QQ-plot, that shows clearly some heavy tails.
+
+```{r splines_plot2, fig.width=10, fig.height=6}
+gam.check(gam_mod)
+```
 
 ### Residuals correlation
 
@@ -2087,6 +2153,9 @@ p1 + p2
 
 ##### GAM
 
+This model is really unstable for data points that are far away
+from the training data distribution.
+
 ```{r plot_pred_gam, fig.width=10, fig.height=6}
 p1 <- ggplot(mapping = aes(x = y, y = y_hat_gam_test)) +
   geom_point() +
@@ -2148,6 +2217,10 @@ we can't just come up with random values for the `elevation_gain_res`
 predictor, since it is computed using another model, and putting
 random values would mess up with the learned relationship.
 
+In the following example we will build 4 rows, 2 for a race and 2 for another,
+in such a way that it's a little bit easier to isolate the effects.
+
+
 ```{r example_data}
 new_data <- data.frame(
   distance = c(10, 10, 100, 100),
@@ -2183,14 +2256,13 @@ new_data <- data.frame(
 )
 
 new_data
-
-head(trail1_test)
 ```
 
 Now we can use the lasso model to predict the time for the example data.
 
 ```{r example_pred_time}
 exp(predict(cv_lasso, new_data, s = "lambda.1se"))
+# TODO add other models
 ```
 
 
@@ -2223,12 +2295,17 @@ dim(trail2)
 
 We can keep apart a fraction of the data to use as test set. This will be
 useful to evaluate the performance of the models on unseen data.
-
+We make sure to keep results from same race only on train or only on test.
 
 ```{r train_test_split_winner_time}
+num <- trail2 |>
+  distinct(race_id) |>
+  nrow()
+num <- round(num * 0.25)
+
 # test set
 trail2_test <- trail2 |>
-  sample_frac(0.25)
+  filter(race_id %in% sample(unique(race_id), num))
 
 dim(trail2_test)[1]
 
@@ -2260,35 +2337,189 @@ trail2 <- transform_dataset(trail2, elev_mod, nations)
 trail2_test <- transform_dataset(trail2_test, elev_mod, nations)
 ```
 
-
-
 ### Modeling
 
 #### Formula
 
-```{r winner_time_analysis}
-formula_null <- with(trail, log(time) ~ 1)
-formula_full <- with(trail, log(time) ~ .
-  - race_id
-  - terrain_type_tracks
-  - terrain_type_paths
-  - weather_code
-  - nationality
-  + log(distance) + I(distance^2)
-  + log(elevation_gain) + I(elevation_gain^2)
-  + terrain_type:log(distance)
-  + gender:log(distance))
-```
-
-
-TODO
+We use the same formulas defined in the previous section
+(`time_formula_null` and `time_formula_full`).
 
 #### Baseline model
-#### Stepwise model
+
+We can start by fitting the same reasonable baseline as before.
+
+```{r baseline_model_winner}
+base_mod_w <- lm(log(time) ~ log(distance), data = trail2)
+summary(base_mod_w)
+```
+TODO
+The summary is pretty clear: the model explains
+`r round(summary(base_mod_w)$r.squared, 2) * 100`% of the variability of the
+log of the time. This result was quite expected, since the distance is
+of course the most important predictor for the time.
+
+Next we can inspect the residuals of the model.
+There is a clear quadratic pattern in the residuals, that is not random.
+And also the heteroschedasticity assumption seems not to be satisfied,
+in fact the variability of the residuals seems to decrease with the
+predicted value.
+
+```{r baseline_model_res_plot_winner, fig.width=10, fig.height=6}
+ggResidualPlots(base_mod_w, frac = 0.3)
+```
+
+The residuals are also far from being normally distributed, as can be seen
+from the QQ-plot.
+
+```{r baseline_model_qqplot_winner, fig.width=10, fig.height=6}
+gg_qqplot(base_mod_w)
+```
+
+The coefficient of the model are:
+
+```{r baseline_model_coef_winner}
+cfs <- coef(base_mod_w)
+cfs
+```
+
+The intrepretation of the intercept coefficient is that the expected
+value for the time when the distance is 1km is
+$e^{`r round(cfs[1], 2)`} = `r round(exp(cfs[1]), 2)`$ hours
+(`r round(exp(cfs[1]), 2) * 60` minutes).
+And honestly it's a pretty reasonable time.
+
+The interpretation of the coefficient of the distance is that the expected
+value for the logarithm of the time increases by `r round(cfs[2], 2)`
+for every one unit increase in the logarithm of the distance.
+Equivalently, the expected value for the time increases by a multiplicative
+factor of $e^{`r round(cfs[2], 2)`} = `r round(exp(cfs[2]), 2)`$
+for every one unit increase in the logarithm of the distance.
+Approximately this means that the expected value for the time
+increases by `r round(cfs[2], 2)`% for every one 1% increase in the
+distance in km.
+
+To improve this model, to try to improve the residuals, and its predicion
+quality, we can try to add some predictors. For this purpose,
+we can try an automated model selection procedure, that will try to
+find the best predictors to include in the model, also considering
+the relatively large amount of predictors.
+
+#### Stepwise selection
+
+Now we try the bidirectional stepwise approach.
+
+Here it is the trace of the stepwise selection algorithm:
+
+```{r stepwise_step_winner}
+step_mod_w <- step(lm(time_formula_null),
+                 scope = list(upper = time_formula_full),
+                 direction = "both",
+                 k = log(nrow(trail2)))
+```
+
+TODO same or not
+
+Here there are the steps performed by the algorithm:
+
+```{r stepwise_step_bic_winner}
+# history of model changes and related BIC change
+step_mod_w$anova |>
+  mutate(BIC_change = scales::comma(AIC - lag(AIC))) |>
+  select(Step, BIC_change)
+```
+
+The summary of the model is:
+
+```{r stepwise_step_summary_winner}
+summary(step_mod_w)
+```
+
+We need to perform the inspection of the residuals for validating
+the model assumptions.
+
+There is no sign of eteroschedasticity, and also there is no sign of
+unexplained patterns in the residuals.
+
+```{r stepwise_step_plot_winner, fig.width=12, fig.height=20}
+ggResidualPlots(step_mod_w, frac = 0.3)
+```
+
+However, the residuals are still far from being normally distributed,
+as can be seen from the QQ-plot, that shows clearly some heavy tails.
+
+```{r stepwise_step_qqplot_winner, fig.width=10, fig.height=6}
+gg_qqplot(step_mod_w)
+```
+
+This means we can't trust the hypotesis tests performed by the model,
+and we can't trust the confidence intervals of the coefficients.
+
+Multicollinearity seems not to be a problem, since the VIF of the
+predictors is not too high.
+
+```{r stepwise_step_vif_winner, fig.width=10, fig.height=6}
+vif(step_mod_w)
+```
+
+Here it is the Cook's distance plot, that shows the influence of each
+observation on the model, and the evenutal list of influential observations.
+
+```{r stepwise_step_cook_winner, fig.width=10, fig.height=6}
+influenceIndexPlot(step_mod_w, "cook")
+
+cooksd <- cooks.distance(step_mod_w)
+influential <- as.numeric(names(cooksd)[(cooksd > 0.5)])
+trail2[influential, c("race_id", "distance", "elevation_gain", "time")]
+```
+
+We can take a look again to the coefficients of the model, with their
+confidence intervals. Remember that since the assumption of normality
+of the residuals is not satisfied, we can't trust the confidence intervals
+(and the hypotesis tests) of the coefficients.
+
+```{r stepwise_step_coef_winner}
+cfs <- coef(step_mod_w)
+conf_int <- confint(step_mod_w)
+result <- cbind(cfs, conf_int)
+format(round(result, 4), scientific = FALSE)
+```
+
 #### Lasso regression
 
+The next model we can try is a lasso regression.
 
+```{r lasso_winner}
+cv_lasso_w <- cv.glmnet(time_formula_full, data = trail2, alpha = 1)
+```
 
+Here it is the plot of the cross validation error as a function of
+the regularization parameter $\lambda$.
+
+```{r lasso_cv_plot_winner, fig.width=12, fig.height=12}
+# cross validation plot
+plot(cv_lasso_w)
+```
+
+Here, instead, it's the plot of the coefficients of the model as a function
+of the regularization parameter $\lambda$.
+
+```{r lasso_path_plot_winner, fig.width=12, fig.height=12}
+gg_pathplot(cv_lasso_w)
+```
+
+As shown by the previous plots, the optimal value of $\lambda$ is
+`r round(cv_lasso_w$lambda.1se, 2)`. It is definitely bigger than the one
+of the ridge regression. It is able to set to zero
+`r sum(coef(cv_lasso_w, s = "lambda.1se") == 0)` coefficients. Not so many,
+confirming what seen in the previous models.
+
+The estimated coefficients of the model are listed in the following table.
+
+```{r lasso_coef_winner}
+cfs <- coef(cv_lasso_w, s = "lambda.1se")
+# format(round(cfs, 5), scientific = FALSE) TODO
+cfs
+```
 
 ### Compare models
 
@@ -2302,19 +2533,101 @@ validation, and test errors.
 The train errors:
 
 ```{r train_errors_winner}
+# train errors
+err_base <- regr_errors(trail2$time, exp(predict(base_mod_w, trail2)))
+err_step <- regr_errors(trail2$time, exp(predict(step_mod_w, trail2)))
+err_lasso <- regr_errors(trail2$time, exp(predict(cv_lasso_w, trail2,
+                                                  s = "lambda.1se")))
 
+t <- build_error_table(base = err_base,
+                       step = err_step,
+                       lasso = err_lasso)
+round(t, 4)
 ```
 
 The cross validation errors:
 
 ```{r cv_errors_winner}
+# cross validation errors
 
+fix_data_function <- function(train, test) {
+  # modify the train and test data of the cross validation
+  # to add the elevation_gain_res variable computed by fitting
+  # the model on the train data only (to avoid data leakage)
+  elev_mod <- fit_elevation_mod(train, test)
+
+  return(list(
+    train = train |>
+      mutate(elevation_gain_res = log1p(elevation_gain)
+             - predict(elev_mod, data.frame(distance = distance))),
+
+    test = test |>
+      mutate(elevation_gain_res = log1p(elevation_gain)
+             - predict(elev_mod, data.frame(distance = distance)))
+  ))
+}
+
+# baseline
+fit_function <- function(data) lm(formula(base_mod_w), data = data)
+predict_function <- function(model, data) exp(predict(model, data))
+err_base <- compute_k_fold_cv_errors(fit_function,
+                                     predict_function,
+                                     regr_errors,
+                                     data = trail2,
+                                     response = "time",
+                                     fix_data_fun = fix_data_function,
+                                     k = 10)
+
+# stepwise
+fit_function <- function(data) lm(formula(step_mod_w), data = data)
+predict_function <- function(model, data) exp(predict(model, data))
+err_step <- compute_k_fold_cv_errors(fit_function,
+                                     predict_function,
+                                     regr_errors,
+                                     data = trail2,
+                                     response = "time",
+                                     k = 10)
+
+# lasso
+fit_function <- function(data) {
+  cv.glmnet(time_formula_full, data = data, alpha = 1)
+}
+predict_function <- function(model, data) {
+  exp(predict(model, data, s = "lambda.1se"))
+}
+err_lasso <- compute_k_fold_cv_errors(fit_function,
+                                      predict_function,
+                                      regr_errors,
+                                      data = trail2,
+                                      response = "time",
+                                      fix_data_fun = fix_data_function,
+                                      k = 10)
+
+t <- build_error_table(base = err_base,
+                       step = err_step,
+                       lasso = err_lasso)
+round(t, 4)
 ```
 
-The test errors:
+The test errors, as we know are more subject to the randomness of the
+sampling procedure, and thus they can display some really high values
+for some models, under unlucky circumstances. However, the models
+perfrom decently well.
 
 ```{r test_errors_winner}
+# test errors
+y_hat_base_test <- exp(predict(base_mod_w, trail1_test))
+y_hat_step_test <- exp(predict(step_mod_w, trail1_test))
+y_hat_lasso_test <- exp(predict(cv_lasso_w, trail1_test, s = "lambda.1se"))
 
+err_base <- regr_errors(trail1_test$time, y_hat_base_test)
+err_step <- regr_errors(trail1_test$time, y_hat_step_test)
+err_lasso <- regr_errors(trail1_test$time, y_hat_lasso_test)
+
+t <- build_error_table(base = err_base,
+                       step = err_step,
+                       lasso = err_lasso)
+round(t, 4)
 ```
 
 #### True and predicted time
@@ -2505,9 +2818,14 @@ As always, we split the dataset into train and test set, to have
 some unseen data to test the model on.
 
 ```{r train_test_split_itra_points}
+num <- trail3 |>
+  distinct(race_id) |>
+  nrow()
+num <- round(num * 0.25)
+
 # test set
 trail3_test <- trail3 |>
-  sample_frac(0.25)
+  filter(race_id %in% sample(unique(race_id), num))
 
 dim(trail3_test)[1]
 
@@ -2846,6 +3164,8 @@ for longer distances.
 ```{r final_size_dnf}
 dim(trail4)
 ```
+
+Use the races after 2022 as test set.
 
 ```{r train_test_split_dnf}
 # test set
