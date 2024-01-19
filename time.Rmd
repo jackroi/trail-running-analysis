@@ -1379,8 +1379,8 @@ step_mod <- step(lm(time_formula_null),
 
 Some considerations:
 
-* The algorithm has selected a model with `r length(coef(step_mod)) - 1`
-  predictors. <<<<<<<<<<<<<<<<<<<<<<<<
+* The algorithm has selected a model with `r length(coef(step_mod))`
+  coefficients. <<<<<<<<<<<<<<<<<<<<<<<< TODO ???
 * The first predictors added are the `log(distance)`,
   the `log1p(elevation_gain)`, the `runner_continent`, and the
   `gender`. This is in accordance to what we have seen in the
@@ -1443,7 +1443,7 @@ influenceIndexPlot(step_mod, "cook")
 
 cooksd <- cooks.distance(step_mod)
 influential <- as.numeric(names(cooksd)[(cooksd > 0.5)])
-trail1[influential, c("race_id", "distance", "elevation_gain", "time", "name")]
+trail1[influential, c("race_id", "distance", "elevation_gain", "time")]
 
 # TODO decide
 
@@ -1756,13 +1756,6 @@ augment(step_mod) |>
   arrange(date, race_id, rank) |>
   select(.resid) |>
   acf(main = "ACF of residuals")
-
-augment(step_mod) |>
-  mutate(rank = trail1$rank) |>
-  arrange(rank) |>
-  mutate(idx = row_number()) |>
-  select(.resid) |>
-  acf(main = "ACF of residuals")
 ```
 
 A very poweful visualization to see the residual correlation is the
@@ -1825,6 +1818,9 @@ are underestimated by the model.
 The reason why I decided to not include the `rank` variable is that
 I wanted to predict the time of the runners, only basing on the
 race characteristics, and runner characteristics.
+Note that later we will analyse the winner times, and we will see
+if the residuals improves, considering that the rank is equal
+for all the winners.
 
 ### Compare models
 
@@ -2014,7 +2010,8 @@ in the original and logarithmic scale.
 ##### Baseline
 
 As expected, the baseline model is not able to predict the time
-very well, in particular
+very well, in particular for long races, where it tends to underestimate
+the time.
 
 ```{r plot_pred_base, fig.width=10, fig.height=6}
 y <- trail1_test$time
@@ -2106,13 +2103,228 @@ p2 <- ggplot(mapping = aes(x = log(y), y = log(y_hat_gam_test))) +
 p1 + p2
 ```
 
+##### Cluster of far away points
+
+It's interesting to try to understand the reason why the models
+tend to perform well for a certain cluster of points.
+
+We can try to isolate them, and see if we can find some common
+characteristics.
+
+```{r plot_pred_cluster, fig.width=10, fig.height=6}
+trail1_test |>
+  filter(time > 150, y_hat_step_test > 400) |>
+  select(race_id, distance, elevation_gain, time) |>
+  data.frame()
+
+# p1 <- ggplot(mapping = aes(x = y, y = y_hat_step_test)) +
+#   geom_point() +
+#   geom_abline(intercept = 0, slope = 1, color = "red") +
+#   labs(x = "True time", y = "Predicted time",
+#        title = "Predicted vs true time")
+
+# p2 <- ggplot(mapping = aes(x = log(y), y = log(y_hat_step_test))) +
+#   geom_point() +
+#   geom_abline(intercept = 0, slope = 1, color = "red") +
+#   labs(x = "True log(time)", y = "Predicted log(time)",
+#        title = "Predicted vs true time")
+
+# p1 + p2
+```
+
+This is an extremely long race, actually the longest race in Germany.
+One of the reasons why it gets mispredicted is that it is out of distribution,
+in a region of the space were very few races are present.
 
 ### Example usage
+
+We can show some example usage of the model, to see how it works.
+
+We can start by crafting some example data, that we will use to predict
+the time.
+
+When building the example data, we need to take into account that
+we can't just come up with random values for the `elevation_gain_res`
+predictor, since it is computed using another model, and putting
+random values would mess up with the learned relationship.
+
+```{r example_data}
+new_data <- data.frame(
+  distance = c(10, 10, 100, 100),
+  elevation_gain = c(1000, 1000, 13000, 13000),
+  elevation_change = c(300, 300, 0, 0),
+  elevation_gain_res = c(
+    log(1000) - predict(elev_mod, data.frame(distance = 10)),
+    log(1000) - predict(elev_mod, data.frame(distance = 10)),
+    log(13000) - predict(elev_mod, data.frame(distance = 100)),
+    log(13000) - predict(elev_mod, data.frame(distance = 100))),
+  terrain_type_roads = c(0.7, 0.7, 0.2, 0.2),
+  terrain_type_tracks = c(0.2, 0.2, 0.8, 0.8),
+  terrain_type = factor(c("mixed", "mixed", "tracks", "tracks"),
+                        levels = c("mixed", "roads", "tracks", "paths")),
+  elevation_max = c(2000, 2000, 3500, 3500),
+  elevation_delta = c(500, 500, 3000, 3000),
+  longest_ascent = c(400, 400, 600, 600),
+  longest_descent = c(100, 100, 400, 400),
+  weather = factor(c("good", "good", "light_prec", "light_prec"),
+                   levels = c("good", "light_prec",
+                              "moderate_prec", "heavy_prec")),
+  temperature_max = c(20, 20, 25, 25),
+  temperature_delta = c(2, 2, 10, 10),
+  rain_sum = c(0, 0, 3, 3),
+  wind_speed_max = c(13, 13, 20, 20),
+  age = c(18, 35, 34, 42),
+  gender = factor(c("F", "M", "M", "F"),
+                  levels = c("M", "F")),
+  runner_continent = factor(c("Europe", "Europe", "Asia", "Africa"),
+                            levels = c("Europe", "Asia", "Africa",
+                                       "North America",
+                                       "South America", "Oceania"))
+)
+
+new_data
+
+head(trail1_test)
+```
+
+Now we can use the lasso model to predict the time for the example data.
+
+```{r example_pred_time}
+exp(predict(cv_lasso, new_data, s = "lambda.1se"))
+```
 
 
 ## Winner time analysis
 
+In this section we will focus our attention to the winner time.
+
+#### Drop missing values
+
+The missing at random hypotesis was already tested in the previous section,
+so we can drop the missing values, knowing that we might induce some bias.
+
+```{r drop_na}
+# select useful columns and drop NAs
+trail2 <- trail |>
+  select(race_id, distance, elevation_gain, elevation_loss, terrain_type_paths,
+         terrain_type_tracks, terrain_type_roads, elevation_max, elevation_min,
+         elevation_avg, longest_ascent, longest_descent, date,
+         weather_code, temperature_max, temperature_min, temperature_mean,
+         rain_sum, wind_speed_max, age, gender, nationality, rank, time) |>
+  filter(rank == 1) |>
+  na.omit()
+```
+
+The final size of the whole dataset is:
+
+```{r final_size}
+dim(trail2)
+```
+
+We can keep apart a fraction of the data to use as test set. This will be
+useful to evaluate the performance of the models on unseen data.
+
+
+```{r train_test_split_winner_time}
+# test set
+trail2_test <- trail2 |>
+  sample_frac(0.25)
+
+dim(trail2_test)[1]
+
+# train set
+trail2 <- trail2 |>
+  anti_join(trail2_test)
+
+dim(trail2)[1]
+```
+
+To speed up the analysis, we can work on a fraction of the data.
+
+```{r sample_itra_points}
+# work on a fraction of the data
+trail2 <- trail2 |>
+  sample_frac(0.4) # 0.03
+
+# new dataset size
+dim(trail2)
+```
+
+Use the previously defined function to transform the dataset, by adding
+and removing some predictors.
+
+```{r transform_dataset_itra_points}
+elev_mod <- fit_elevation_mod(trail2, trail2_test)
+
+trail2 <- transform_dataset(trail2, elev_mod, nations)
+trail2_test <- transform_dataset(trail2_test, elev_mod, nations)
+```
+
+
+
+### Modeling
+
+#### Formula
+
+```{r winner_time_analysis}
+formula_null <- with(trail, log(time) ~ 1)
+formula_full <- with(trail, log(time) ~ .
+  - race_id
+  - terrain_type_tracks
+  - terrain_type_paths
+  - weather_code
+  - nationality
+  + log(distance) + I(distance^2)
+  + log(elevation_gain) + I(elevation_gain^2)
+  + terrain_type:log(distance)
+  + gender:log(distance))
+```
+
+
 TODO
+
+#### Baseline model
+#### Stepwise model
+#### Lasso regression
+
+
+
+
+### Compare models
+
+In this section we will compare the models we fitted.
+
+#### Errors
+
+We can compare and evaluate the models by looking at the train, cross
+validation, and test errors.
+
+The train errors:
+
+```{r train_errors_winner}
+
+```
+
+The cross validation errors:
+
+```{r cv_errors_winner}
+
+```
+
+The test errors:
+
+```{r test_errors_winner}
+
+```
+
+#### True and predicted time
+
+We can plot the true time vs the predicted time for each model,
+
+##### Baseline
+##### Stepwise
+##### Lasso
+
 
 
 
