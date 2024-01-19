@@ -2203,7 +2203,7 @@ In this section we will focus our attention to the winner time.
 The missing at random hypotesis was already tested in the previous section,
 so we can drop the missing values, knowing that we might induce some bias.
 
-```{r drop_na}
+```{r drop_na_winner}
 # select useful columns and drop NAs
 trail2 <- trail |>
   select(race_id, distance, elevation_gain, elevation_loss, terrain_type_paths,
@@ -2217,7 +2217,7 @@ trail2 <- trail |>
 
 The final size of the whole dataset is:
 
-```{r final_size}
+```{r final_size_winner}
 dim(trail2)
 ```
 
@@ -2241,7 +2241,7 @@ dim(trail2)[1]
 
 To speed up the analysis, we can work on a fraction of the data.
 
-```{r sample_itra_points}
+```{r sample_winner}
 # work on a fraction of the data
 trail2 <- trail2 |>
   sample_frac(0.4) # 0.03
@@ -2253,7 +2253,7 @@ dim(trail2)
 Use the previously defined function to transform the dataset, by adding
 and removing some predictors.
 
-```{r transform_dataset_itra_points}
+```{r transform_dataset_winner}
 elev_mod <- fit_elevation_mod(trail2, trail2_test)
 
 trail2 <- transform_dataset(trail2, elev_mod, nations)
