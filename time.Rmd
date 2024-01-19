@@ -1548,7 +1548,7 @@ cv_lasso <- cv.glmnet(time_formula_full, data = trail1, alpha = 1)
 Here it is the plot of the cross validation error as a function of
 the regularization parameter $\lambda$.
 The intrepretation is the same as before, and the optimal value of
-$\lambda$ is choosen as the one that minimizes the cross validation error
+$\lambda$ is chosen as the one that minimizes the cross validation error
 plus one standard error.
 Differently from before, the top axis shows the number of predictors
 that are not shrunk to zero by the lasso regression, for each value of
@@ -1572,35 +1572,66 @@ the `gender` and the `terrain_type_roads`.
 gg_pathplot(cv_lasso)
 ```
 
+As shown by the previous plots, the optimal value of $\lambda$ is
+`r round(cv_lasso$lambda.1se, 2)`. It is definitely bigger than the one
+of the ridge regression. It is able to set to zero
+`r sum(coef(cv_lasso, s = "lambda.1se") == 0)` coefficients. Not so many,
+confirming what seen in the previous models.
+
+The estimated coefficients of the model are listed in the following table,
+together with the coefficients of the ridge regression
+(remember that the predictors are scaled in such a way that
+they will have standard deviation equal to 1, but keep the same mean,
+before fitting the model, so the coefficients are not directly comparable
+with the coefficients of the previous models, such as `step_mod`):
+
 ```{r lasso_coef}
-# coef(lasso, s = "lambda.min")
-# coef(lasso, s = "lambda.1se")
+cbind(coef(cv_ridge, s = "lambda.1se"), coef(cv_lasso, s = "lambda.1se"))
 ```
 
+Finally we can check if there is any influential observation in the model,
+by looking at the Cook's distance plot.
+TODO also for ridge if works
+```{r lasso_cook, fig.width=10, fig.height=6}
+influenceIndexPlot(cv_lasso, "cook")
+```
 
-#### Splines
+#### Regression splines
 
-```{r splines}
-time_formula_splines <- with(trail1, log(time) ~ s(distance)
-                                               + s(elevation_gain)
-                                               + s(elevation_change)
-                                               + s(elevation_gain_res)
-                                               + s(terrain_type_roads)
-                                               + s(terrain_type_tracks)
-                                               + terrain_type
-                                               + s(elevation_max)
-                                               + s(elevation_delta)
-                                               + s(longest_ascent)
-                                               + s(longest_descent)
-                                               + weather
-                                               + s(temperature_max)
-                                               + s(temperature_delta)
-                                               + s(rain_sum)
-                                               + s(wind_speed_max)
-                                               + s(age)
-                                               + gender
-                                               + runner_continent
-                                               + s(distance, by = gender))
+In this section we will try to improve the model by using regression splines.
+Regression splines are a way to model non linear relationships between
+a predictor and the response.
+Honestly, watching the residual plots of the "stepwise" model, it seems
+that there is not much margin for improvement, since the residuals
+seems to be pretty random, and there is no clear pattern to be modeled.
+However, we can try to fit a model using regression splines, and see
+if it improves the model.
+
+The following is a formula for predicting the log of the time using
+smoothing splines for many of the most important predictors.
+
+```{r splines, fig.width=10, fig.height=6}
+# TODO remove
+# time_formula_splines <- with(trail1, log(time) ~ s(distance)
+#                                                + s(elevation_gain)
+#                                                + s(elevation_change)
+#                                                + s(elevation_gain_res)
+#                                                + s(terrain_type_roads)
+#                                                + s(terrain_type_tracks)
+#                                                + terrain_type
+#                                                + s(elevation_max)
+#                                                + s(elevation_delta)
+#                                                + s(longest_ascent)
+#                                                + s(longest_descent)
+#                                                + weather
+#                                                + s(temperature_max)
+#                                                + s(temperature_delta)
+#                                                + s(rain_sum)
+#                                                + s(wind_speed_max)
+#                                                + s(age)
+#                                                + gender
+#                                                + runner_continent
+#                                                + s(distance, by = gender))
 
 time_formula_splines <- with(trail1, log(time) ~ s(distance)
                                           + s(elevation_gain)
@@ -1624,112 +1655,126 @@ plot(gam_mod)
 gam.check(gam_mod)
 ```
 
-```{r splines_test, fig.width=12, fig.height=12, error=TRUE}
+TODO: diagnostic
 
+### Residuals correlation
 
-```
+The most interpretable, yet useful, model that we fitted is the stepwise model,
+since it has the lowest number of predictors, it is able to explain
+a big part of the variability of the log of the time and it obtains comparable
+if not better results than the other models, as we will see in the
+model comparison section.
+Moreover, the differently from the other models, the stepwise model
+is in principle able to provide us with a confidence interval for the
+coefficients, and to perform hypotesis tests on them. (Also the other models
+should in principle be able to do that, but it's out of the scope of this
+analysis).
 
+The problem is that the residuals of the stepwise model are far from being
+normally distributed. And this seems not to be a problem of the particular
+chosen model, but it seems to be a problem of the data itself.
+One of the reason I say this is that I tried to fit many other models,
+with different predictors, and the residuals were always far from being
+normally distributed.
 
+Another important assumptions of the linear regression model is
+that the residuals should be independent. In particular, there should not
+be any correlation between the residuals. This concept of correlation between
+the residuals is often a problem when the data is actually a time series.
+That is not really the case here. But thinking about it our data is
+**clustered**.
 
-### residuals correlation
+The finishing times are clustered by race. The dataset contains multiple
+races, and each race contains multiple runners. The finishing times
+of a certain race are very likely correlated. Thus, the times
+for a given race, tend to be all higher or lower than the expected value,
+making the model systematically under or over estimate the times.
+And the biggest problem is that we don't have a good way to model
+this correlation, since we can't insert in the model the indicator
+variable of the cluster, considering that the number of races is too big.
+Inserting such an indicator variable would essentialy mean fitting a
+different model for each race, and this is not feasible (besides the fact
+that it would make the model useless), also considering that ultra trail
+races have often a small number of participants.
 
-TODO
+We should try to understand if this is what's happening.
+First of all, we can try to think what could be the reasons why
+a race differ from another in such a way of biasing the times
+higher or lower than the expected value.
+(On a side note: the models developed in this analysis could be used
+to grade the inerherently difficulty of a race, by comparing the
+predicted times with the actual observed times.)
+Some factors, that comes to my mind, that could influence the finishing
+all in the same direction, and that are not included in the model, are:
 
-by analysing the residuals of the model we can see that there is a clear
+* difficult/technical route might slow down all the runners;
+* paired races, where two or more athletes must run together and finish
+  together, might sped up all the runners;
+* famous races with restricted participants (eg. all runners must
+  pass a qualification race) will likely have only good runners,
+  and thus faster times;
+* route covered with snow from days before the race (so not covered by
+  the weather related predictors currently in the dataset) might slow down
+  all the runners;
+* and so on ...
 
-indep/ uncorr assumption not satisfied
+Potentially, if one could be able to collect more information,
+could fix the problem, by capturing the unexplained correlation.
 
-data is clustered and we don't have the cluster variable
+In the following sections we will try to understand if the residuals
+are actually correlated.
 
-results are clustered by race, and races might be harder or easier
-depending on several factors
-eg:
-exposed passages in the mountains where need to slow down
-difficult roads
-team/relays
-famous races with restricted participants (all good runners)
-particularly hilly races
+First of all we can show the summary of the residuals grouped
+by same race. We can take the absolute value of the average
+residual to emphasize the magnitude of the bias. One would expect
+to see an average of zero, if the residuals were uncorrelated,
+instead 50% of the average residuals of a given race are above
+$0.11$ (that is a difference between log scale times, so not that small,
+in fact it equates to about a 12% increase in the time with respect
+to the average).
 
-
-systematically over/under estimate times of some races
-
-show plot
-
-moreover the decision to not include rank was wrong in retrospect maybe
-
-because it's likely we are overestimating the time of the winners
-and underestimating the time of the last runners
-the  problem is not easy to include
-
-
-
--------------------------
-
-
-now the question is what's causin this .
-
-TODO
-
--------------------------
-
-
-We can see that there are residuals consistently above or below zero,
-for the same race. (TODO)
-
-
-TODO: find a way to show more races in a single plot (
-  for line: maybe sample
-  for boxplot, pointrange: just slice more rows
-)
-
-TODO: delete old plots
-
-```{r stepwise_step_res_vs_date, fig.width=10, fig.height=6, error=TRUE}
+```{r correlated_resid_summary}
 augment(step_mod) |>
-  mutate(rank = trail1$rank, date = trail1$date, race_id = trail1$race_id) |>
-  arrange(date, race_id, rank) |>
-  mutate(idx = row_number()) |>
-  ggplot(aes(x = idx, y = .resid)) +
-  geom_point(shape = 1)
-
-augment(step_mod) |>
-  mutate(rank = trail1$rank) |>
-  arrange(rank) |>
-  # slice(sample(n())) |>
-  mutate(idx = row_number()) |>
-  select(.resid) |>
-  acf()
-
-augment(step_mod) |>
-  mutate(rank = trail1$rank) |>
-  arrange(rank) |>
-  mutate(idx = row_number()) |>
-  select(.resid) |>
-  pacf()
-
-augment(step_mod) |>
-  mutate(rank = as.integer(trail1$rank), date = trail1$date, race_id = trail1$race_id) |>
-  group_by(race_id) |>
-  mutate(finishers_count = sum(rank != "DNF", na.rm = TRUE)) |>
-  mutate(rank_perc = rank / finishers_count) |>
-  ungroup() |>
-  ggplot(aes(x = .fitted, y = .resid, colour = as.double(rank_perc))) +
-  scale_color_gradient2(low = "blue", mid = "green", high = "red", midpoint = 500) +
-  geom_point(alpha = 0.4)
-
-augment(step_mod) |>
-  mutate(rank = as.integer(trail1$rank), date = trail1$date, race_id = trail1$race_id) |>
+  mutate(rank = as.integer(trail1$rank),
+         date = trail1$date,
+         race_id = trail1$race_id) |>
   summarise(avg_resid = abs(mean(.resid, na.rm = TRUE)),
             .by = race_id) |>
+  select(avg_resid) |>
   summary()
+```
+
+Next we can compute the autocorrelation function (ACF) of the residuals,
+by sorting them by `date`, `race_id`, and `rank`.
+It clearly shows that there is correlation between the residuals.
+
+```{r correlated_resid_acf, fig.width=10, fig.height=6}
+augment(step_mod) |>
+  mutate(rank = as.integer(trail1$rank),
+         date = trail1$date,
+         race_id = trail1$race_id) |>
+  arrange(date, race_id, rank) |>
+  select(.resid) |>
+  acf(main = "ACF of residuals")
 
 augment(step_mod) |>
-  mutate(rank = as.integer(trail1$rank), date = trail1$date, race_id = trail1$race_id) |>
-  summarise(avg_resid = mean(.resid, na.rm = TRUE),
-            .by = race_id) |>
-  ggplot(aes(x = TRUE, y = avg_resid)) +
-  geom_violin()
+  mutate(rank = trail1$rank) |>
+  arrange(rank) |>
+  mutate(idx = row_number()) |>
+  select(.resid) |>
+  acf(main = "ACF of residuals")
+```
 
+A very poweful visualization to see the residual correlation is the
+following plot, were the residuals of some races are plotted
+together, grouped by race.
+If the residuals were uncorrelated, we would expect to see a random
+zig-zag pattern around zero, with no clear pattern. Instead we see
+that the residuals of the same race are consistently above or below zero.
+Meaning that the model is systematically overestimating or underestimating
+the finishing time.
+
+```{r correlated_resid_lineplot, fig.width=10, fig.height=6}
 augment(step_mod) |>
   mutate(rank = trail1$rank, date = trail1$date, race_id = trail1$race_id) |>
   arrange(date, race_id, rank) |>
@@ -1742,12 +1787,18 @@ augment(step_mod) |>
   ggplot(aes(x = idx, y = .resid, colour = as.factor(race_id))) +
   geom_line() +
   geom_point() +
-  geom_hline(yintercept = 0, color = "red", linetype = "dashed")
+  geom_hline(yintercept = 0, color = "red", linetype = "dashed") +
+  labs(x = "Row index", y = "Residuals",
+       colour = "Race",
+       title = "Residuals by race") +
+  theme(axis.ticks.x = element_blank(),
+        axis.text.x = element_blank())
+```
 
+```{r correlated_resid_boxplot, fig.width=10, fig.height=6}
 augment(step_mod) |>
   mutate(rank = trail1$rank, date = trail1$date, race_id = trail1$race_id) |>
   arrange(date, race_id, rank) |>
-  # mutate(idx = row_number()) |>
   group_by(race_id) |>
   mutate(n = n()) |>
   ungroup() |>
@@ -1755,48 +1806,56 @@ augment(step_mod) |>
   slice_tail(n = 400) |>
   ggplot(aes(x = as.factor(race_id), y = .resid)) +
   geom_boxplot() +
-  geom_hline(yintercept = 0, color = "red", linetype = "dashed")
-
-augment(step_mod) |>
-  mutate(rank = trail1$rank, date = trail1$date, race_id = trail1$race_id) |>
-  arrange(date, race_id, rank) |>
-  group_by(race_id) |>
-  mutate(n = n()) |>
-  ungroup() |>
-  filter(n > 3) |>
-  slice_tail(n = 700) |>
-  ggplot(aes(x = as.factor(race_id), y = .resid)) +
-  geom_pointrange(stat = "summary") +
-  geom_hline(yintercept = 0, color = "red", linetype = "dashed")
+  geom_hline(yintercept = 0, color = "red", linetype = "dashed") +
+  labs(x = "Race index", y = "Residuals",
+       colour = "Race",
+       title = "Boxplots of residuals by race") +
+  theme(axis.ticks.x = element_blank(),
+        axis.text.x = element_blank())
 ```
 
+These are clear evidence of the correlation between the residuals.
 
-
+In retrospect, the decision to not include the `rank` variable in the model
+was likely wrong, since it's likely that the rank would have been able
+to capture part of the correlation between the residuals.
+In fact we can expect that often runners with a top rank
+are overestimated by the model, while runners with a low rank
+are underestimated by the model.
+The reason why I decided to not include the `rank` variable is that
+I wanted to predict the time of the runners, only basing on the
+race characteristics, and runner characteristics.
 
 ### Compare models
+
+In this section we will compare the models we fitted.
 
 #### Errors
 
 We can compare and evaluate the models by looking at the train, cross
 validation, and test errors.
 
-TODO: cross validation errors
-TODO: of course test error has higher variance, (maybe unlucky sample)
+The train errors:
 
 ```{r train_errors}
 # train errors
 err_base <- regr_errors(trail1$time, exp(predict(base_mod, trail1)))
 err_step <- regr_errors(trail1$time, exp(predict(step_mod, trail1)))
-err_ridge <- regr_errors(trail1$time, exp(predict(cv_ridge, trail1, s = "lambda.1se")))
-err_lasso <- regr_errors(trail1$time, exp(predict(cv_lasso, trail1, s = "lambda.1se")))
+err_ridge <- regr_errors(trail1$time, exp(predict(cv_ridge, trail1,
+                                                  s = "lambda.1se")))
+err_lasso <- regr_errors(trail1$time, exp(predict(cv_lasso, trail1,
+                                                  s = "lambda.1se")))
 err_gam <- regr_errors(trail1$time, exp(predict(gam_mod, trail1)))
 
-build_error_table(base = err_base,
-                  step = err_step,
-                  ridge = err_ridge,
-                  lasso = err_lasso,
-                  gam = err_gam)
+t <- build_error_table(base = err_base,
+                       step = err_step,
+                       ridge = err_ridge,
+                       lasso = err_lasso,
+                       gam = err_gam)
+round(t, 4)
 ```
+
+The cross validation errors:
 
 ```{r cv_errors}
 # cross validation errors
@@ -1810,11 +1869,11 @@ fix_data_function <- function(train, test) {
   return(list(
     train = train |>
       mutate(elevation_gain_res = log1p(elevation_gain)
-      - predict(elev_mod, data.frame(distance = distance))),
+             - predict(elev_mod, data.frame(distance = distance))),
 
     test = test |>
       mutate(elevation_gain_res = log1p(elevation_gain)
-      - predict(elev_mod, data.frame(distance = distance)))
+             - predict(elev_mod, data.frame(distance = distance)))
   ))
 }
 
@@ -1840,10 +1899,12 @@ err_step <- compute_k_fold_cv_errors(fit_function,
                                      k = 10)
 
 # ridge
-fit_function <- function(data) cv.glmnet(time_formula_full, data = data, alpha = 0)
-predict_function <- function(model, data) exp(predict(model,
-                                                      data,
-                                                      s = "lambda.1se"))
+fit_function <- function(data) {
+  cv.glmnet(time_formula_full, data = data, alpha = 0)
+}
+predict_function <- function(model, data) {
+  exp(predict(model, data, s = "lambda.1se"))
+}
 err_ridge <- compute_k_fold_cv_errors(fit_function,
                                       predict_function,
                                       regr_errors,
@@ -1853,10 +1914,12 @@ err_ridge <- compute_k_fold_cv_errors(fit_function,
                                       k = 10)
 
 # lasso
-fit_function <- function(data) cv.glmnet(time_formula_full, data = data, alpha = 1)
-predict_function <- function(model, data) exp(predict(model,
-                                                      data,
-                                                      s = "lambda.1se"))
+fit_function <- function(data) {
+  cv.glmnet(time_formula_full, data = data, alpha = 1)
+}
+predict_function <- function(model, data) {
+  exp(predict(model, data, s = "lambda.1se"))
+}
 err_lasso <- compute_k_fold_cv_errors(fit_function,
                                       predict_function,
                                       regr_errors,
@@ -1876,12 +1939,18 @@ err_gam <- compute_k_fold_cv_errors(fit_function,
                                     fix_data_fun = fix_data_function,
                                     k = 10)
 
-build_error_table(base = err_base,
-                  step = err_step,
-                  ridge = err_ridge,
-                  lasso = err_lasso,
-                  gam = err_gam)
+t <- build_error_table(base = err_base,
+                       step = err_step,
+                       ridge = err_ridge,
+                       lasso = err_lasso,
+                       gam = err_gam)
+round(t, 4)
 ```
+
+The test errors, as we know are more subject to the randomness of the
+sampling procedure, and thus they can display some really high values
+for some models, under unlucky circumstances. However, the models
+perfrom decently well.
 
 ```{r test_errors}
 # test errors
@@ -1897,25 +1966,60 @@ err_ridge <- regr_errors(trail1_test$time, y_hat_ridge_test)
 err_lasso <- regr_errors(trail1_test$time, y_hat_lasso_test)
 err_gam <- regr_errors(trail1_test$time, y_hat_gam_test)
 
-build_error_table(base = err_base,
-                  step = err_step,
-                  ridge = err_ridge,
-                  lasso = err_lasso,
-                  gam = err_gam)
+t <- build_error_table(base = err_base,
+                       step = err_step,
+                       ridge = err_ridge,
+                       lasso = err_lasso,
+                       gam = err_gam)
+round(t, 4)
 ```
 
-TODO: talk about results
+At the end the best model from the prediction point of view is the
+lasso regression, that has the lowest errors across all the metrics.
+This is likely a sign that it is able to reduce the variance of the model
+enough, to avoid overfitting, and to generalize well to unseen data.
+All thanks to its regularization.
+
+The ridge has also similar errors, but it has a much higher number of
+predictors, and thus it's less interpretable.
+
+The stepwise model has less predictors, and it's more interpretable.
+The errors are often quite good, but it has some really bad errors,
+sometimes, that makes think it suffer a bit of overfitting.
+
+The GAM model with the smoothing splines fits pretty well the training
+data, having for example the lowest MSE, and not only. But it has
+really bad results on the cross validation and test data.
+
+Overall, is useful to take a look to the MAPE error, that takes into
+account the relative error, and not only the absolute error.
+The best models obtain a MAPE of about 17%, meaning for example
+an error of 10 minutes on a 1 hour run, an error of 51 minutes
+for a 5 hour run, and an error of 4 hours for a 24 hour run.
+That's honestly not bad, considering that the model is trained
+on a dataset of really different races.
+
+TODO: talk more about results ?
 
 TODO: can I also plot the predicion intervals?
 
 #### True and predicted time
 
+We can plot the true time vs the predicted time for each model,
+to see how well the model is able to predict the time.
+We will do it on the test set, to see how well the model is able
+to generalize to unseen data. Moreover, we will plot both the time
+in the original and logarithmic scale.
+
 ##### Baseline
+
+As expected, the baseline model is not able to predict the time
+very well, in particular
 
 ```{r plot_pred_base, fig.width=10, fig.height=6}
 y <- trail1_test$time
 
-p1 <- ggplot(mapping = aes(x = trail1_test$time, y = y_hat_base_test)) +
+p1 <- ggplot(mapping = aes(x = y, y = y_hat_base_test)) +
   geom_point() +
   geom_abline(intercept = 0, slope = 1, color = "red") +
   labs(x = "True time", y = "Predicted time",
@@ -1933,7 +2037,7 @@ p1 + p2
 ##### Stepwise
 
 ```{r plot_pred_step, fig.width=10, fig.height=6}
-p1 <- ggplot(mapping = aes(x = trail1_test$time, y = y_hat_step_test)) +
+p1 <- ggplot(mapping = aes(x = y, y = y_hat_step_test)) +
   geom_point() +
   geom_abline(intercept = 0, slope = 1, color = "red") +
   labs(x = "True time", y = "Predicted time",
@@ -1951,7 +2055,7 @@ p1 + p2
 ##### Ridge
 
 ```{r plot_pred_ridge, fig.width=10, fig.height=6}
-p1 <- ggplot(mapping = aes(x = trail1_test$time, y = y_hat_ridge_test)) +
+p1 <- ggplot(mapping = aes(x = y, y = y_hat_ridge_test)) +
   geom_point() +
   geom_abline(intercept = 0, slope = 1, color = "red") +
   labs(x = "True time", y = "Predicted time",
@@ -1969,7 +2073,7 @@ p1 + p2
 ##### Lasso
 
 ```{r plot_pred_lasso, fig.width=10, fig.height=6}
-p1 <- ggplot(mapping = aes(x = trail1_test$time, y = y_hat_lasso_test)) +
+p1 <- ggplot(mapping = aes(x = y, y = y_hat_lasso_test)) +
   geom_point() +
   geom_abline(intercept = 0, slope = 1, color = "red") +
   labs(x = "True time", y = "Predicted time",
@@ -1987,7 +2091,7 @@ p1 + p2
 ##### GAM
 
 ```{r plot_pred_gam, fig.width=10, fig.height=6}
-p1 <- ggplot(mapping = aes(x = trail1_test$time, y = y_hat_gam_test)) +
+p1 <- ggplot(mapping = aes(x = y, y = y_hat_gam_test)) +
   geom_point() +
   geom_abline(intercept = 0, slope = 1, color = "red") +
   labs(x = "True time", y = "Predicted time",
