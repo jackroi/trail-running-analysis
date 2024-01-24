@@ -916,7 +916,7 @@ computation.
 ```{r sample}
 # work on a fraction of the data
 trail1 <- trail1 |>
-  sample_frac(0.03)  # 0.03
+  sample_frac(0.2)  # 0.03
 
 # new dataset size
 dim(trail1)
@@ -1053,8 +1053,8 @@ fit_elevation_mod <- function(train_df, test_df, residual_diagnostic = FALSE) {
 
   if (residual_diagnostic) {
     print(summary(mod))
-    print(ggResidualPlots(mod, frac = 0.6))
-    print(gg_qqplot(mod, frac = 0.6))
+    print(ggResidualPlots(mod, frac = 0.4))
+    print(gg_qqplot(mod, frac = 0.4))
   }
 
   return(mod)
@@ -1325,7 +1325,7 @@ in fact the variability of the residuals seems to decrease with the
 predicted value.
 
 ```{r baseline_model_res_plot, fig.width=10, fig.height=6}
-ggResidualPlots(base_mod, frac = 0.3)
+ggResidualPlots(base_mod, frac = 0.25)
 ```
 
 The residuals are also far from being normally distributed, as can be seen
@@ -1426,7 +1426,7 @@ There is no sign of eteroschedasticity, and also there is no sign of
 unexplained patterns in the residuals.
 
 ```{r stepwise_step_plot, fig.width=12, fig.height=20}
-ggResidualPlots(step_mod, frac = 0.3)
+ggResidualPlots(step_mod, frac = 0.25)
 ```
 
 However, the residuals are still far from being normally distributed,
@@ -1480,7 +1480,7 @@ However, in this case the intercept is not very meaningful, since
 the predictors will never be all equal to zero.
 
 The model includes 3 different categorical predictors: `terrain_type`,
-`runner_continent`, and gender. The interpretation of their coefficients
+`runner_continent`, and `gender`. The interpretation of their coefficients
 is that they represent the difference in the expected value for the log of
 the time between the reference level and the corresponding level of
 the predictor.
@@ -1710,6 +1710,7 @@ plot(gam_mod, scale = 0, pages = 3, shade = TRUE)
 ```
 
 Some considerations:
+
 * It caputres the logarithmic relationship between the distance and the log of
   the time.
 * It shows an interesting increase when the elevation gain is larger
@@ -1779,12 +1780,12 @@ higher or lower than the expected value.
 (On a side note: the models developed in this analysis could be used
 to grade the inerherently difficulty of a race, by comparing the
 predicted times with the actual observed times.)
-Some factors, that comes to my mind, that could influence the finishing
+Some factors, that comes to my mind, that could influence the finishing times
 all in the same direction, and that are not included in the model, are:
 
 * difficult/technical route might slow down all the runners;
 * paired races, where two or more athletes must run together and finish
-  together, might sped up all the runners;
+  together, might speed up all the runners;
 * famous races with restricted participants (eg. all runners must
   pass a qualification race) will likely have only good runners,
   and thus faster times;
@@ -2190,20 +2191,6 @@ trail1_test |>
   filter(time > 150, y_hat_step_test > 400) |>
   select(race_id, distance, elevation_gain, time) |>
   data.frame()
-
-# p1 <- ggplot(mapping = aes(x = y, y = y_hat_step_test)) +
-#   geom_point() +
-#   geom_abline(intercept = 0, slope = 1, color = "red") +
-#   labs(x = "True time", y = "Predicted time",
-#        title = "Predicted vs true time")
-
-# p2 <- ggplot(mapping = aes(x = log(y), y = log(y_hat_step_test))) +
-#   geom_point() +
-#   geom_abline(intercept = 0, slope = 1, color = "red") +
-#   labs(x = "True log(time)", y = "Predicted log(time)",
-#        title = "Predicted vs true time")
-
-# p1 + p2
 ```
 
 This is an extremely long race, actually the longest race in Germany.
@@ -2325,7 +2312,7 @@ To speed up the analysis, we can work on a fraction of the data.
 ```{r sample_winner}
 # work on a fraction of the data
 trail2 <- trail2 |>
-  sample_frac(0.4) # 0.03
+  sample_frac(0.8) # 0.03
 
 # new dataset size
 dim(trail2)
@@ -2347,6 +2334,39 @@ trail2_test <- transform_dataset(trail2_test, elev_mod, nations)
 
 We use the same formulas defined in the previous section
 (`time_formula_null` and `time_formula_full`).
+
+```{r formula_winner}
+time_formula_null <- with(trail2, log(time) ~ 1)
+
+time_formula_full <- with(trail2, log(time) ~ distance
+                                            + I(distance^2)
+                                            + I(distance^3)
+                                            + log(distance)
+                                            + elevation_gain
+                                            + log1p(elevation_gain)
+                                            + I(elevation_gain^2)
+                                            + elevation_change
+                                            + elevation_gain_res
+                                            + terrain_type_roads
+                                            + terrain_type_tracks
+                                            + terrain_type
+                                            + elevation_max
+                                            + elevation_delta
+                                            + longest_ascent
+                                            + longest_descent
+                                            + weather
+                                            + temperature_max
+                                            + temperature_delta
+                                            + rain_sum
+                                            + log1p(rain_sum)
+                                            + wind_speed_max
+                                            + age
+                                            + gender
+                                            + runner_continent
+                                            + terrain_type : log(distance)
+                                            + gender : log(distance)
+                                            + runner_continent : log(distance))
+```
 
 #### Baseline model
 
@@ -2371,7 +2391,7 @@ in fact the variability of the residuals seems to decrease with the
 predicted value.
 
 ```{r baseline_model_res_plot_winner, fig.width=10, fig.height=6}
-ggResidualPlots(base_mod_w, frac = 0.3)
+ggResidualPlots(base_mod_w, frac = 0.25)
 ```
 
 The residuals are also far from being normally distributed, as can be seen
@@ -2423,7 +2443,7 @@ There is only small evidence of eteroschedasticity, and also there is no sign of
 unexplained patterns in the residuals.
 
 ```{r stepwise_step_plot_winner, fig.width=12, fig.height=20}
-ggResidualPlots(step_mod_w, frac = 0.3)
+ggResidualPlots(step_mod_w, frac = 0.25)
 ```
 
 However, the residuals are still far from being normally distributed,
@@ -2576,13 +2596,13 @@ The test errors:
 
 ```{r test_errors_winner}
 # test errors
-y_hat_base_test <- exp(predict(base_mod_w, trail1_test))
-y_hat_step_test <- exp(predict(step_mod_w, trail1_test))
-y_hat_lasso_test <- exp(predict(cv_lasso_w, trail1_test, s = "lambda.1se"))
+y_hat_base_test <- exp(predict(base_mod_w, trail2_test))
+y_hat_step_test <- exp(predict(step_mod_w, trail2_test))
+y_hat_lasso_test <- exp(predict(cv_lasso_w, trail2_test, s = "lambda.1se"))
 
-err_base <- regr_errors(trail1_test$time, y_hat_base_test)
-err_step <- regr_errors(trail1_test$time, y_hat_step_test)
-err_lasso <- regr_errors(trail1_test$time, y_hat_lasso_test)
+err_base <- regr_errors(trail2_test$time, y_hat_base_test)
+err_step <- regr_errors(trail2_test$time, y_hat_step_test)
+err_lasso <- regr_errors(trail2_test$time, y_hat_lasso_test)
 
 t <- build_error_table(base = err_base,
                        step = err_step,
@@ -2802,7 +2822,7 @@ To speed up the analysis, we can work on a fraction of the data.
 ```{r sample_itra_points}
 # work on a fraction of the data
 trail3 <- trail3 |>
-  sample_frac(0.4) # 0.03
+  sample_frac(0.5) # 0.03
 
 # new dataset size
 dim(trail3)
@@ -3128,7 +3148,7 @@ dim(trail4)[1]
 ```{r sample_dnf}
 # work on a fraction of the data
 trail4 <- trail4 |>
-  sample_frac(0.6) # 0.03
+  sample_frac(0.5) # 0.03
 
 # new dataset size
 dim(trail4)
@@ -3236,7 +3256,7 @@ pois_mod <- glm(dnf_count ~ distance
 summary(pois_mod)
 ```
 
-### Quasipoisson
+#### Quasipoisson
 
 So it's better to use a quasipoisson model, that confirms the overdispersion.
 And the estimated standard errors are larger.
@@ -3266,7 +3286,7 @@ qpois_mod <- glm(dnf_count ~ distance
 summary(qpois_mod)
 ```
 
-# Negative binomial
+#### Negative binomial
 
 Finally we can try a negative binomial model.
 
@@ -3311,9 +3331,9 @@ have the same results, since they fitted the same coefficients.
 
 ```{r dnf_eval_poisson}
 # train errors
-err_pois <- regr_errors(trail4$dnf_count, predict(pois_mod, trail4))
-err_qpois <- regr_errors(trail4$dnf_count, predict(qpois_mod, trail4))
-err_negbin <- regr_errors(trail4$dnf_count, predict(negbin_mod, trail4))
+err_pois <- count_errors(trail4$dnf_count, predict(pois_mod, trail4))
+err_qpois <- count_errors(trail4$dnf_count, predict(qpois_mod, trail4))
+err_negbin <- count_errors(trail4$dnf_count, predict(negbin_mod, trail4))
 
 build_error_table(pois = err_pois,
                   qpois = err_qpois,
@@ -3324,9 +3344,11 @@ sum(predict(qpois_mod, trail4) > trail4$true_participants)
 sum(predict(negbin_mod, trail4) > trail4$true_participants)
 
 # test errors
-err_pois <- regr_errors(trail4_test$dnf_count, predict(pois_mod, trail4_test))
-err_qpois <- regr_errors(trail4_test$dnf_count, predict(qpois_mod, trail4_test))
-err_negbin <- regr_errors(trail4_test$dnf_count, predict(negbin_mod, trail4_test))
+err_pois <- count_errors(trail4_test$dnf_count, predict(pois_mod, trail4_test))
+err_qpois <- count_errors(trail4_test$dnf_count,
+                          predict(qpois_mod, trail4_test))
+err_negbin <- count_errors(trail4_test$dnf_count,
+                           predict(negbin_mod, trail4_test))
 
 build_error_table(pois = err_pois,
                   qpois = err_qpois,
