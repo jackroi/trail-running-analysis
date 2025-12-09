@@ -1968,6 +1968,7 @@ err_step <- compute_k_fold_cv_errors(fit_function,
                                      regr_errors,
                                      data = trail1,
                                      response = "time",
+                                     fix_data_fun = fix_data_function,
                                      k = 10)
 
 # ridge
@@ -2001,7 +2002,7 @@ err_lasso <- compute_k_fold_cv_errors(fit_function,
                                       k = 10)
 
 # gam
-fit_function <- function(data) gam(time_formula_full, data = data)
+fit_function <- function(data) gam(time_formula_splines, data = data)
 predict_function <- function(model, data) exp(predict(model, data))
 err_gam <- compute_k_fold_cv_errors(fit_function,
                                     predict_function,
@@ -2046,9 +2047,10 @@ t <- build_error_table(base = err_base,
 round(t, 4)
 ```
 
-At the end the best model from the prediction point of view is the
-lasso regression, that has the lowest errors across all the metrics.
-This is likely a sign that it is able to reduce the variance of the model
+At the end the best models from the prediction point of view are the
+lasso regression and the GAM. The lasso has the lowest MSE and RMSE,
+while the GAM has the lowest MAPE, but the differences between the two
+are small. The lasso is likely able to reduce the variance of the model
 enough, to avoid overfitting, and to generalize well to unseen data.
 All thanks to its regularization.
 
@@ -2059,9 +2061,14 @@ The stepwise model has less predictors, and it's more interpretable.
 The errors are often quite good, but it has some really bad errors,
 sometimes, that makes think it suffer a bit of overfitting.
 
-The GAM model with the smoothing splines fits pretty well the training
-data, having for example the lowest MSE, and not only. But it has
-really bad results on the cross validation and test data.
+The GAM model with the smoothing splines has similar errors on the
+training, cross validation, and test data, so it doesn't overfit.
+
+*Note: an earlier version of this analysis cross-validated the GAM with
+the formula without smooth terms, and reported a cross validation MSE of
+about 2.7×10⁸. The cross validation now fits the same spline model as
+`gam_mod`. Similarly, the stepwise cross validation now refits
+`elevation_gain_res` in each fold, like the other models.*
 
 Overall, is useful to take a look to the MAPE error, that takes into
 account the relative error, and not only the absolute error.
@@ -2219,34 +2226,32 @@ new_data <- data.frame(
   elevation_gain = c(1000, 1000, 13000, 13000),
   elevation_change = c(300, 300, 0, 0),
   elevation_gain_res = c(
-    log(1000) - predict(elev_mod, data.frame(distance = 10)),
-    log(1000) - predict(elev_mod, data.frame(distance = 10)),
-    log(13000) - predict(elev_mod, data.frame(distance = 100)),
-    log(13000) - predict(elev_mod, data.frame(distance = 100))),
+    log1p(1000) - predict(elev_mod, data.frame(distance = 10)),
+    log1p(1000) - predict(elev_mod, data.frame(distance = 10)),
+    log1p(13000) - predict(elev_mod, data.frame(distance = 100)),
+    log1p(13000) - predict(elev_mod, data.frame(distance = 100))),
   terrain_type_roads = c(0.7, 0.7, 0.2, 0.2),
   terrain_type_tracks = c(0.2, 0.2, 0.8, 0.8),
-  terrain_type = factor(c("mixed", "mixed", "tracks", "tracks"),
-                        levels = c("mixed", "roads", "tracks", "paths")),
+  terrain_type = factor(c("mixed", "mixed", "track", "track"),
+                        levels = levels(trail1$terrain_type)),
   elevation_max = c(2000, 2000, 3500, 3500),
   elevation_delta = c(500, 500, 3000, 3000),
   longest_ascent = c(400, 400, 600, 600),
   longest_descent = c(100, 100, 400, 400),
   weather = factor(c("good", "good", "light_prec", "light_prec"),
-                   levels = c("good", "light_prec",
-                              "moderate_prec", "heavy_prec")),
+                   levels = levels(trail1$weather)),
   temperature_max = c(20, 20, 25, 25),
   temperature_delta = c(2, 2, 10, 10),
   rain_sum = c(0, 0, 3, 3),
   wind_speed_max = c(13, 13, 20, 20),
   age = c(18, 35, 34, 42),
   gender = factor(c("F", "M", "M", "F"),
-                  levels = c("M", "F")),
+                  levels = levels(trail1$gender)),
   runner_continent = factor(c("Europe", "Europe", "Asia", "Africa"),
-                            levels = c("Europe", "Asia", "Africa",
-                                       "North America",
-                                       "South America", "Oceania"))
+                            levels = levels(trail1$runner_continent))
 )
 
+stopifnot(!anyNA(new_data))  # catches misspelled factor levels
 new_data
 ```
 
@@ -2255,6 +2260,10 @@ Now we can use the lasso model to predict the time for the example data.
 ```{r example_pred_time}
 exp(predict(cv_lasso, new_data, s = "lambda.1se"))
 ```
+
+*Note: an earlier version of this example misspelled the terrain levels
+(`"tracks"` instead of `"track"`), so the last two rows were predicted
+with the wrong terrain.*
 
 
 ## Winner time analysis
@@ -2569,6 +2578,7 @@ err_step <- compute_k_fold_cv_errors(fit_function,
                                      regr_errors,
                                      data = trail2,
                                      response = "time",
+                                     fix_data_fun = fix_data_function,
                                      k = 10)
 
 # lasso
@@ -3221,10 +3231,14 @@ table(preds = preds, true = trail4$dnf)
 we can try to fit a poisson regression to model the count directly.
 
 ```{r dnf_preprocessing_poisson}
+# one row per race, in both the train and the test set
 trail4 <- trail4 |>
+  distinct(race_id, .keep_all = TRUE)
+trail4_test <- trail4_test |>
   distinct(race_id, .keep_all = TRUE)
 
 dim(trail4)
+dim(trail4_test)
 ```
 
 #### Poisson
@@ -3330,34 +3344,32 @@ We can now test the performance, and as expected the poisson and quasipoisson
 have the same results, since they fitted the same coefficients.
 
 ```{r dnf_eval_poisson}
+# predicted counts (response scale, not the log of the mean)
+dnf_models <- list(pois = pois_mod, qpois = qpois_mod, negbin = negbin_mod)
+y_hat_dnf <- lapply(dnf_models, predict, newdata = trail4, type = "response")
+y_hat_dnf_test <- lapply(dnf_models, predict, newdata = trail4_test,
+                         type = "response")
+
 # train errors
-err_pois <- count_errors(trail4$dnf_count, predict(pois_mod, trail4))
-err_qpois <- count_errors(trail4$dnf_count, predict(qpois_mod, trail4))
-err_negbin <- count_errors(trail4$dnf_count, predict(negbin_mod, trail4))
+do.call(build_error_table,
+        lapply(y_hat_dnf, function(y_hat) count_errors(trail4$dnf_count, y_hat)))
 
-build_error_table(pois = err_pois,
-                  qpois = err_qpois,
-                  negbin = err_negbin)
-
-sum(predict(pois_mod, trail4) > trail4$true_participants)
-sum(predict(qpois_mod, trail4) > trail4$true_participants)
-sum(predict(negbin_mod, trail4) > trail4$true_participants)
+# predictions larger than the number of participants
+sapply(y_hat_dnf, function(y_hat) sum(y_hat > trail4$true_participants))
 
 # test errors
-err_pois <- count_errors(trail4_test$dnf_count, predict(pois_mod, trail4_test))
-err_qpois <- count_errors(trail4_test$dnf_count,
-                          predict(qpois_mod, trail4_test))
-err_negbin <- count_errors(trail4_test$dnf_count,
-                           predict(negbin_mod, trail4_test))
+do.call(build_error_table,
+        lapply(y_hat_dnf_test,
+               function(y_hat) count_errors(trail4_test$dnf_count, y_hat)))
 
-build_error_table(pois = err_pois,
-                  qpois = err_qpois,
-                  negbin = err_negbin)
-
-sum(predict(pois_mod, trail4_test) > trail4_test$true_participants)
-sum(predict(qpois_mod, trail4_test) > trail4_test$true_participants)
-sum(predict(negbin_mod, trail4_test) > trail4_test$true_participants)
+sapply(y_hat_dnf_test,
+       function(y_hat) sum(y_hat > trail4_test$true_participants))
 ```
+
+*Note: an earlier version of this analysis compared the true counts with
+the predictions on the log scale, and computed the test errors on one row
+per runner instead of one row per race. The predictions are now on the
+count scale (`type = "response"`), and the test set has one row per race.*
 
 Unfortunately the prediction are really poor.
 One of the reasons is that these models don't allow to predict values
@@ -3368,45 +3380,25 @@ changes from race to race.
 ```{r dnf_eval_poisson2, fig.width=10, fig.height=6}
 y <- trail4$dnf_count
 
-ggplot(mapping = aes(x = y, y = predict(pois_mod, trail4))) +
-  geom_point() +
-  geom_abline(intercept = 0, slope = 1, color = "red") +
-  labs(x = "True dnf_count", y = "Predicted dnf_count",
-       title = "Predicted vs true dnf_count")
-
-ggplot(mapping = aes(x = y, y = predict(qpois_mod, trail4))) +
-  geom_point() +
-  geom_abline(intercept = 0, slope = 1, color = "red") +
-  labs(x = "True dnf_count", y = "Predicted dnf_count",
-       title = "Predicted vs true dnf_count")
-
-ggplot(mapping = aes(x = y, y = predict(negbin_mod, trail4))) +
-  geom_point() +
-  geom_abline(intercept = 0, slope = 1, color = "red") +
-  labs(x = "True dnf_count", y = "Predicted dnf_count",
-       title = "Predicted vs true dnf_count")
+for (m in names(y_hat_dnf)) {
+  print(ggplot(mapping = aes(x = y, y = y_hat_dnf[[m]])) +
+          geom_point() +
+          geom_abline(intercept = 0, slope = 1, color = "red") +
+          labs(x = "True dnf_count", y = "Predicted dnf_count",
+               title = paste0("Predicted vs true dnf_count (", m, ", train)")))
+}
 ```
 
 ```{r dnf_eval_poisson22, fig.width=10, fig.height=6}
 y <- trail4_test$dnf_count
 
-ggplot(mapping = aes(x = y, y = predict(pois_mod, trail4_test))) +
-  geom_point() +
-  geom_abline(intercept = 0, slope = 1, color = "red") +
-  labs(x = "True dnf_count", y = "Predicted dnf_count",
-       title = "Predicted vs true dnf_count")
-
-ggplot(mapping = aes(x = y, y = predict(qpois_mod, trail4_test))) +
-  geom_point() +
-  geom_abline(intercept = 0, slope = 1, color = "red") +
-  labs(x = "True dnf_count", y = "Predicted dnf_count",
-       title = "Predicted vs true dnf_count")
-
-ggplot(mapping = aes(x = y, y = predict(negbin_mod, trail4_test))) +
-  geom_point() +
-  geom_abline(intercept = 0, slope = 1, color = "red") +
-  labs(x = "True dnf_count", y = "Predicted dnf_count",
-       title = "Predicted vs true dnf_count")
+for (m in names(y_hat_dnf_test)) {
+  print(ggplot(mapping = aes(x = y, y = y_hat_dnf_test[[m]])) +
+          geom_point() +
+          geom_abline(intercept = 0, slope = 1, color = "red") +
+          labs(x = "True dnf_count", y = "Predicted dnf_count",
+               title = paste0("Predicted vs true dnf_count (", m, ", test)")))
+}
 ```
 
 And also the residuals are really poor.

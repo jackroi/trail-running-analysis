@@ -6,9 +6,11 @@ The order follows one rule: fix what changes the numbers first, and rewrite the 
 
 ## A. Code bugs
 
-### 1. Bugs in `time.Rmd` evaluation code
+### 1. Bugs in `time.Rmd` evaluation code ✅ Done
 
 Changes results: yes (only the affected tables).
+
+**Fixed:** the GAM CV fits `time_formula_splines` (CV MAPE 17.6%, MSE 9.4, in line with train and test); the stepwise CV passes `fix_data_fun`, in the time and winner sections (the numbers don't change, because the selected models use `log1p(elevation_gain)`, not the residual); the DNF count predictions use `type = "response"`; the example data takes its factor levels from the training data, uses `log1p()`, and stops on NAs. Also found and fixed: the DNF test set wasn't reduced to one row per race (only the train set was), so the count test errors were weighted by runners. The text notes each change. The corrected DNF predictions show the negative binomial blowing up (train MSE ≈ 3×10¹⁶), which is the missing offset of issue 6.
 
 - **GAM cross-validation fits the wrong model.** `:2004` fits `gam(time_formula_full, ...)`, which has no smooth terms, instead of `time_formula_splines`. This explains the absurd CV MSE (2.7×10⁸). The reported GAM CV errors don't describe the spline model.
 - **DNF count predictions are on the log scale.** `:3334` and the following error tables and predicted-vs-true plots call `predict()` without `type = "response"`. The DNF errors and the "predictions larger than participants" counts are meaningless.
