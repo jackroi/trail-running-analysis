@@ -54,9 +54,19 @@ Changes results: yes (CV errors will likely go up).
 
 `compute_k_fold_cv_errors` (`:301`) builds folds from rows, so runners from the same race land in both the training and validation folds. Their errors are strongly correlated (shown at `:1736` onward), so the CV errors are optimistic. Build the folds by `race_id`, as the train/test split already does.
 
-### 5. Race-level clustering is not modelled
+### 5. Race-level clustering is not modelled ✅ Done
 
 Changes results: yes (adds a model; changes standard errors and inference).
+
+**Fixed:** a new "Mixed-effects model" section fits `mixed_step` (the stepwise predictors + `(1 | race_id)`) and `mixed_short` (a short readable formula + `(1 | race_id)`). Results:
+- Variance split: the race accounts for 42% (stepwise predictors) and 46% (short formula) of the unexplained variance.
+- Standard errors: median 3.4× those of `lm`; about 3–4× for race-level predictors, about 0.8× for age and gender (compared within races), in between for continent.
+- The short model reports Wald 95% CIs as multiplicative effects on time; the race effects are listed. Their extremes are mostly unusual formats the cleaning missed (backyard ultras, vertical kilometers, a downhill race, walking challenges, a 160 km "hike") and elite championships.
+- Both models join the error tables (fixed effects only, `re.form = NA`). `mixed_step` is close to the lasso (test MSE 7.83 vs 7.65) and robust in CV (MSE 9.0, where `lm` with the same predictors gets 1754).
+
+Also: the stepwise text says its p-values and CIs are invalid (clustering, selection on the same data, heavy tails) and leaves inference to the mixed model; the "race indicator isn't possible" paragraph points to the new section; the comparison section mentions the retransformation bias of `exp(predict())`. Cluster-robust SEs for the `lm` fit are left as future work.
+
+Follow-up (not done): the race effects surface races that probably should be dropped, like backyard ultras, vertical kilometers and walking events. Filtering them would change every number, so it's not part of this fix.
 
 The residuals are clearly correlated within each race (`:1736-1886`), but the text says a race indicator isn't possible (`:1768`). A mixed-effects model with a random intercept per race (`lme4::lmer(... + (1 | race_id))`, already in `renv.lock`) handles exactly this. It gives:
 - honest standard errors

@@ -63,6 +63,7 @@ library(glmnetUtils)
 library(splines)
 library(effects)
 library(mgcv)
+library(lme4)
 library(car)
 library(nnet)
 library(pROC)
@@ -1457,6 +1458,19 @@ gg_qqplot(step_mod)
 
 This means we can't trust the hypotesis tests performed by the model,
 and we can't trust the confidence intervals of the coefficients.
+There are two more reasons, that are even more important:
+
+* the residuals of the same race are correlated (see the
+  [residuals correlation](#residuals-correlation) section), so the model
+  has much less independent information than its
+  `r scales::comma(nrow(trail1))` rows suggest: the standard errors are too
+  small;
+* the predictors were selected with the same data, so the p-values of the
+  selected predictors are biased towards significance.
+
+So we use the stepwise model for prediction, and we leave the inference
+to the [mixed-effects model](#mixed-effects-model) below, that accounts
+for the correlation within each race.
 
 Multicollinearity seems not to be a problem, since the VIF of the
 predictors is not too high.
@@ -1477,9 +1491,9 @@ trail1[influential, c("race_id", "distance", "elevation_gain", "time")]
 ```
 
 We can take a look again to the coefficients of the model, with their
-confidence intervals. Remember that since the assumption of normality
-of the residuals is not satisfied, we can't trust the confidence intervals
-(and the hypotesis tests) of the coefficients.
+confidence intervals. Remember that, for the reasons above, these
+confidence intervals are too narrow: the mixed-effects model below
+gives more honest ones.
 
 ```{r stepwise_step_coef}
 cfs <- coef(step_mod)
@@ -1766,11 +1780,10 @@ since it has the lowest number of predictors, it is able to explain
 a big part of the variability of the log of the time and it obtains comparable
 if not better results than the other models, as we will see in the
 model comparison section.
-Moreover, the differently from the other models, the stepwise model
+Moreover, differently from the other models, the stepwise model
 is in principle able to provide us with a confidence interval for the
-coefficients, and to perform hypotesis tests on them. (Also the other models
-should in principle be able to do that, but it's out of the scope of this
-analysis).
+coefficients, and to perform hypotesis tests on them. But, as we will see
+in this section, they are not valid.
 
 The problem is that the residuals of the stepwise model are far from being
 normally distributed. And this seems not to be a problem of the particular
@@ -1791,13 +1804,14 @@ races, and each race contains multiple runners. The finishing times
 of a certain race are very likely correlated. Thus, the times
 for a given race, tend to be all higher or lower than the expected value,
 making the model systematically under or over estimate the times.
-And the biggest problem is that we don't have a good way to model
-this correlation, since we can't insert in the model the indicator
-variable of the cluster, considering that the number of races is too big.
-Inserting such an indicator variable would essentialy mean fitting a
-different model for each race, and this is not feasible (besides the fact
-that it would make the model useless), also considering that ultra trail
-races have often a small number of participants.
+We can't simply insert in the model the indicator variable of the
+cluster, considering that the number of races is too big.
+Inserting such an indicator variable would mean estimating a separate
+intercept for each race, with only a few runners each, since ultra trail
+races have often a small number of participants. And it would make the
+model useless to predict the time of a new race.
+However, a mixed-effects model solves exactly this problem, as we will
+see in the [mixed-effects model](#mixed-effects-model) section.
 
 We should try to understand if this is what's happening.
 First of all, we can try to think what could be the reasons why
@@ -1924,6 +1938,177 @@ Note that later we will analyse the winner times, and we will see
 if the residuals improves, considering that the rank is equal
 for all the winners.
 
+### Mixed-effects model
+
+The residuals of the same race are correlated, and a fixed indicator
+per race isn't a good solution. A mixed-effects model adds instead a
+**random intercept** per race:
+
+$$
+\log(\text{time}_{ij}) = x_{ij}^\top \beta + u_j + \varepsilon_{ij},
+\qquad u_j \sim N(0, \sigma_u^2),
+\qquad \varepsilon_{ij} \sim N(0, \sigma^2),
+$$
+
+where $i$ is the runner and $j$ the race. The race effect $u_j$ captures
+everything that makes a race faster or slower than its characteristics
+predict: technical terrain, snow, a strong field, and so on.
+Instead of estimating a free parameter for each race, the model estimates
+only their variance $\sigma_u^2$, and the effect of each race is shrunk
+towards zero, more strongly for races with few runners.
+
+This gives three things:
+
+* standard errors that account for the correlation within each race;
+* a split of the variance between the races and the runners;
+* an estimate of the "difficulty" of each race, net of its
+  characteristics.
+
+We fit two versions:
+
+* `mixed_step`: the fixed effects selected by the stepwise model, so that
+  the coefficients and standard errors are directly comparable with
+  `step_mod`;
+* `mixed_short`: a short formula with the main predictors, easier to read.
+
+```{r mixed_models}
+mixed_step <- lmer(update(formula(step_mod), . ~ . + (1 | race_id)),
+                   data = trail1)
+
+mixed_short <- lmer(log(time) ~ log(distance)
+                    + elevation_gain_res
+                    + terrain_type
+                    + weather
+                    + temperature_max
+                    + age
+                    + gender
+                    + runner_continent
+                    + gender : log(distance)
+                    + (1 | race_id),
+                    data = trail1)
+```
+
+#### Variance split
+
+```{r mixed_variance}
+variance_split <- function(model) {
+  vc <- as.data.frame(VarCorr(model))
+  race <- vc$vcov[vc$grp == "race_id"]
+  runner <- vc$vcov[vc$grp == "Residual"]
+  c(race_var = race, runner_var = runner,
+    race_share = race / (race + runner))
+}
+
+var_split <- rbind(step = variance_split(mixed_step),
+                   short = variance_split(mixed_short))
+round(var_split, 4)
+```
+
+Of the variance that the fixed effects don't explain, the race accounts
+for `r round(100 * var_split["step", "race_share"])`% with the stepwise
+predictors, and for `r round(100 * var_split["short", "race_share"])`%
+with the short formula. So a large part of what the models can't
+explain is a property of the race, not of the runner: two runners in the
+same race are much more alike than two runners in different races with
+the same characteristics.
+
+#### Standard errors
+
+The following table compares the coefficients and standard errors of the
+stepwise model, fitted with `lm`, and of the same predictors with a
+random intercept per race.
+
+```{r mixed_se}
+se_lm <- sqrt(diag(vcov(step_mod)))
+se_mixed <- sqrt(diag(as.matrix(vcov(mixed_step))))[names(se_lm)]
+
+se_table <- data.frame(coef_lm = coef(step_mod),
+                       coef_mixed = fixef(mixed_step)[names(se_lm)],
+                       se_lm = se_lm,
+                       se_mixed = se_mixed,
+                       se_ratio = se_mixed / se_lm)
+round(se_table, 4)
+```
+
+The median standard error of the mixed model is
+`r round(median(se_table$se_ratio), 1)` times the one of `lm`.
+The race-level predictors (distance, elevation, terrain, weather) are
+the most affected, since they are constant within each race, so their
+information comes from the `r scales::comma(n_distinct(trail1$race_id))`
+races, not from the `r scales::comma(nrow(trail1))` runners.
+The runner-level predictors behave differently: `age` and `gender` get
+even smaller standard errors, because the mixed model compares runners of
+the same race, removing the race-to-race noise. The continent is in
+between, since runners from the same continent tend to run the same
+races.
+Some coefficients also change, because the mixed model doesn't weight
+each race by its number of runners as much as `lm` does.
+
+The residuals are still heavy-tailed, so also these standard errors are
+approximate. Another option, left for future work, is to keep the `lm`
+fit and compute cluster-robust (by race) standard errors.
+
+#### Short model
+
+The short model gives a readable summary of the main effects.
+
+```{r mixed_short_summary}
+print(summary(mixed_short), correlation = FALSE)
+```
+
+The coefficients are on the log scale, so $e^\beta$ is the
+multiplicative effect on the time. Here they are with 95% (Wald)
+confidence intervals:
+
+```{r mixed_short_ci}
+ci <- confint(mixed_short, parm = "beta_", method = "Wald")
+round(cbind(estimate = fixef(mixed_short),
+            ci,
+            time_factor = exp(fixef(mixed_short)),
+            time_factor_low = exp(ci[, 1]),
+            time_factor_high = exp(ci[, 2])), 3)
+```
+
+#### Race effects
+
+The estimated race effects show how much faster or slower each race is
+than its characteristics predict. A race effect of 0.2 means that its
+runners are about $e^{0.2} \approx 1.22$ times slower than predicted.
+
+```{r mixed_race_effects, fig.width=10, fig.height=6}
+race_effects <- ranef(mixed_short)$race_id |>
+  tibble::rownames_to_column("race_id") |>
+  rename(effect = `(Intercept)`) |>
+  left_join(trail |> distinct(race_id, name, subname), by = "race_id")
+
+ggplot(race_effects, aes(x = effect)) +
+  geom_histogram(bins = 60) +
+  labs(x = "Race effect (log scale)", y = "Count",
+       title = "Estimated race effects")
+
+# slowest races, given their characteristics
+race_effects |>
+  arrange(desc(effect)) |>
+  head(10)
+
+# fastest races, given their characteristics
+race_effects |>
+  arrange(effect) |>
+  head(10)
+```
+
+Note that the effect mixes the difficulty of the race with who runs
+it: a race with a strong field gets a negative effect even if the course
+is hard.
+
+In fact, the most extreme effects are rarely about the course. The
+slowest races are mostly unusual formats that the cleaning didn't catch:
+backyard ultras, vertical kilometers, a downhill race, and walking
+challenges. Among the fastest there are elite championships, where the
+effect comes from the strong field, and some suspicious entries, such as
+a 160 km "hike". So the race effects are also a useful tool to find races
+that don't belong in the dataset.
+
 ### Compare models
 
 In this section we will compare the models we fitted.
@@ -1932,6 +2117,16 @@ In this section we will compare the models we fitted.
 
 We can compare and evaluate the models by looking at the train, cross
 validation, and test errors.
+
+The mixed models predict with the fixed effects only
+(`re.form = NA`): the effect of a new race is unknown, so its best guess
+is zero, the average race.
+
+All the models predict `exp()` of the predicted log time. This is an
+estimate of the median time, not of the mean, which is larger
+(retransformation bias). The bias penalizes the squared errors (MSE and
+RMSE) more than the relative ones (MAPE), and it affects all the models
+in a similar way, so the comparison is still fair.
 
 The train errors:
 
@@ -1944,12 +2139,18 @@ err_ridge <- regr_errors(trail1$time, exp(predict(cv_ridge, trail1,
 err_lasso <- regr_errors(trail1$time, exp(predict(cv_lasso, trail1,
                                                   s = "lambda.1se")))
 err_gam <- regr_errors(trail1$time, exp(predict(gam_mod, trail1)))
+err_mixed_step <- regr_errors(trail1$time,
+                              exp(predict(mixed_step, trail1, re.form = NA)))
+err_mixed_short <- regr_errors(trail1$time,
+                               exp(predict(mixed_short, trail1, re.form = NA)))
 
 t <- build_error_table(base = err_base,
                        step = err_step,
                        ridge = err_ridge,
                        lasso = err_lasso,
-                       gam = err_gam)
+                       gam = err_gam,
+                       mixed_step = err_mixed_step,
+                       mixed_short = err_mixed_short)
 round(t, 4)
 ```
 
@@ -2046,11 +2247,35 @@ err_gam <- compute_k_fold_cv_errors(fit_function,
                                     fix_data_fun = fix_data_function,
                                     k = 10)
 
+# mixed models
+predict_function <- function(model, data) {
+  exp(predict(model, data, re.form = NA))
+}
+fit_function <- function(data) lmer(formula(mixed_step), data = data)
+err_mixed_step <- compute_k_fold_cv_errors(fit_function,
+                                           predict_function,
+                                           regr_errors,
+                                           data = trail1,
+                                           response = "time",
+                                           fix_data_fun = fix_data_function,
+                                           k = 10)
+
+fit_function <- function(data) lmer(formula(mixed_short), data = data)
+err_mixed_short <- compute_k_fold_cv_errors(fit_function,
+                                            predict_function,
+                                            regr_errors,
+                                            data = trail1,
+                                            response = "time",
+                                            fix_data_fun = fix_data_function,
+                                            k = 10)
+
 t <- build_error_table(base = err_base,
                        step = err_step,
                        ridge = err_ridge,
                        lasso = err_lasso,
-                       gam = err_gam)
+                       gam = err_gam,
+                       mixed_step = err_mixed_step,
+                       mixed_short = err_mixed_short)
 round(t, 4)
 ```
 
@@ -2066,18 +2291,24 @@ y_hat_step_test <- exp(predict(step_mod, trail1_test))
 y_hat_ridge_test <- exp(predict(cv_ridge, trail1_test, s = "lambda.1se"))
 y_hat_lasso_test <- exp(predict(cv_lasso, trail1_test, s = "lambda.1se"))
 y_hat_gam_test <- exp(predict(gam_mod, trail1_test))
+y_hat_mixed_step_test <- exp(predict(mixed_step, trail1_test, re.form = NA))
+y_hat_mixed_short_test <- exp(predict(mixed_short, trail1_test, re.form = NA))
 
 err_base <- regr_errors(trail1_test$time, y_hat_base_test)
 err_step <- regr_errors(trail1_test$time, y_hat_step_test)
 err_ridge <- regr_errors(trail1_test$time, y_hat_ridge_test)
 err_lasso <- regr_errors(trail1_test$time, y_hat_lasso_test)
 err_gam <- regr_errors(trail1_test$time, y_hat_gam_test)
+err_mixed_step <- regr_errors(trail1_test$time, y_hat_mixed_step_test)
+err_mixed_short <- regr_errors(trail1_test$time, y_hat_mixed_short_test)
 
 t <- build_error_table(base = err_base,
                        step = err_step,
                        ridge = err_ridge,
                        lasso = err_lasso,
-                       gam = err_gam)
+                       gam = err_gam,
+                       mixed_step = err_mixed_step,
+                       mixed_short = err_mixed_short)
 round(t, 4)
 ```
 
@@ -2090,6 +2321,14 @@ All thanks to its regularization.
 
 The ridge has also similar errors, but it has a much higher number of
 predictors, and thus it's less interpretable.
+
+The mixed model with the stepwise predictors (`mixed_step`) is close to
+the lasso, and it's much more robust than the same predictors fitted with
+`lm`: its cross validation errors don't have the huge errors of the
+stepwise model. The likely reason is that it doesn't weight each race by
+its number of runners as much as `lm` does, so a few large races weigh
+less on the polynomial terms. The short mixed model is less accurate,
+but it's the easiest to interpret.
 
 The stepwise model has less predictors, and it's more interpretable.
 The errors are often quite good, but it has some really bad errors,
