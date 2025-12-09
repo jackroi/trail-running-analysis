@@ -1,0 +1,108 @@
+# Known Issues
+
+Problems found while reviewing and reproducing the analysis, in the suggested order of fixing. Line numbers refer to the notebooks as of commit `398c7fc`.
+
+The order follows one rule: fix what changes the numbers first, and rewrite the prose last, so the text is only rewritten once. "Changes results" marks fixes that alter the rendered output; per the guidelines, those must be noted in the text.
+
+## A. Code bugs
+
+### 1. Bugs in `time.Rmd` evaluation code
+
+Changes results: yes (only the affected tables).
+
+- **GAM cross-validation fits the wrong model.** `:2004` fits `gam(time_formula_full, ...)`, which has no smooth terms, instead of `time_formula_splines`. This explains the absurd CV MSE (2.7×10⁸). The reported GAM CV errors don't describe the spline model.
+- **DNF count predictions are on the log scale.** `:3334` and the following error tables and predicted-vs-true plots call `predict()` without `type = "response"`. The DNF errors and the "predictions larger than participants" counts are meaningless.
+- **Stepwise CV is inconsistent with the other models.** `:1964-1971` doesn't pass `fix_data_fun`, so `elevation_gain_res` comes from an elevation model fitted on all the training data, including the validation fold. The other models refit it per fold.
+- **The example data uses wrong factor levels.** `:2228` uses `"tracks"`, `"roads"`, `"paths"`, but the levels are `"track"`, `"road"`, `"path"`, so the example predictions silently use the wrong terrain. `:2221-2225` also uses `log()` where the model uses `log1p()` (a negligible difference).
+
+### 2. Bugs in `dataset-analysis.Rmd`
+
+Changes results: no effect on `time.Rmd` (checked).
+
+- **The date fix does nothing, and the text is wrong.** `:280-294` says it fixes a race dated after 2022, but that race (`2022/78956`) is already dated 2023-09-23. The code replaces races dated 2013-01-01, and there are none. The data is unchanged, but the text and code should be removed or corrected. The race is also outside the stated 2013–2022 range (it's dropped later as "last-man-standing").
+- **The elevation loss fix uses the wrong variable.** `:959-967` sets the loss of `2021/71789` to `elevation_gain / 10` (350) instead of `elevation_loss / 10` (3360). `time.Rmd` drops this race as a relay, so only the cleaning notebook is affected.
+- **Typo.** `:1575` reads `summary(races$elevation_max1)`, which prints `NULL`.
+- **Some plots don't zoom.** In `:844-846` and `:1232-1235`, `scale_*_continuous()` comes after `xlim()`/`ylim()` and replaces those scales, so the zoom is lost (ggplot warns about this). Use `coord_cartesian()` or pass `limits =` to the scale.
+- **The save chunk never runs.** `:2579` has `eval = FALSE`, so rendering never writes `data/trail-clean.csv`. `scripts/dataset-analysis.R` works around this; either enable the chunk or keep the script.
+
+## B. Methodology
+
+### 3. `elevation_gain_res` is exactly collinear with the log terms
+
+Changes results: yes.
+
+`elevation_gain_res = log1p(elevation_gain) − a − b·log(distance)`, and both of those terms are already in the formulas. As a result:
+- stepwise picks one of two exactly tied terms, and the choice flipped between the 2024 and 2026 renders (same fit, different coefficients)
+- the coefficient is `NA` in the DNF models
+- ridge and lasso split the weight between the terms arbitrarily
+
+Use either the residual or `log1p(elevation_gain)` in each model, not both. The residual is the more interpretable choice ("more climbing than usual for this distance").
+
+### 4. Cross-validation leaks between races
+
+Changes results: yes (CV errors will likely go up).
+
+`compute_k_fold_cv_errors` (`:301`) builds folds from rows, so runners from the same race land in both the training and validation folds. Their errors are strongly correlated (shown at `:1736` onward), so the CV errors are optimistic. Build the folds by `race_id`, as the train/test split already does.
+
+### 5. Race-level clustering is not modelled
+
+Changes results: yes (adds a model; changes standard errors and inference).
+
+The residuals are clearly correlated within each race (`:1736-1886`), but the text says a race indicator isn't possible (`:1768`). A mixed-effects model with a random intercept per race (`lme4::lmer(... + (1 | race_id))`, already in `renv.lock`) handles exactly this. It gives:
+- honest standard errors
+- a variance split: how much variation comes from the race vs the runner
+- a cleaner story for the portfolio
+
+Related problems to address at the same point:
+- **The p-values and confidence intervals are invalid.** They ignore the clustering (the effective sample size is closer to the number of races than to 443k rows), they come after stepwise selection, and the residuals are heavy-tailed. The text half-acknowledges this; it should say so clearly, or report cluster-robust or mixed-model inference instead.
+- **`exp(predict(...))` predicts the median, not the mean** (retransformation bias). This affects the MSE comparisons; MAPE is less affected. At least mention it.
+
+### 6. DNF analysis methodology
+
+Changes results: yes.
+
+- **The Poisson and negative binomial models have no exposure offset.** `true_participants` enters as a linear predictor. A count of DNFs should use `offset(log(true_participants))`, or model the proportion with a binomial GLM (DNFs out of participants).
+- **The logistic model looks accurate only because DNFs are rare.** At a 0.5 threshold its 95% accuracy equals the share of finishers, and it predicts only 194 DNFs out of about 65k. Report AUC and calibration, and use the ROC threshold consistently in the text.
+
+### 7. ITRA points: the definition changed over time
+
+Changes results: yes.
+
+- **The scoring changed around 2019.** ITRA publishes that points come from km-effort (distance + elevation gain / 100) with fixed thresholds (0–24, 25–44, 45–74, 75–114, 115–154, 155–209, 210+). On the cleaned data, these thresholds match **81–90%** of races from 2019–2022 but only **35–55%** from 2013–2018. Points were assigned differently before 2019, so a single model across all years mixes two scoring systems. Split by period, or add the year, and use the public formula as the baseline to beat (70% overall vs the multinomial model's 76%).
+- **The models ignore that points are ordered.** Use ordinal regression (`MASS::polr`) instead of the multinomial model plus the binomial-proxy workaround (`:2976` onward), which the text already finds doesn't work well.
+
+## C. Prose (after re-rendering)
+
+### 8. The text doesn't match the output
+
+The rendered output changed after parts of the text were written, and the 2026 render changed some numbers again (winner errors, stepwise labels). Go through every interpretive paragraph and every inline number. Known mismatches:
+- **Stepwise interpretation** (`:1494-1515`): it describes terrain and gender interactions that aren't in the selected model, and says Asian runners are fastest, but the Asia coefficient is +0.32 (slower).
+- **VIF** (`:1442`): "seems not to be a problem", but the GVIF is about 4×10⁷ for `runner_continent` and about 135 for `distance`.
+- **Lasso λ** (`:1637-1641`): printed as "0" after rounding, and the text calls it "definitely bigger" than ridge's 0.07. Use more digits.
+- **Negative binomial** (`:3318`): "theta is 1, so it's equivalent to a geometric distribution", but θ ≈ 0.10, which means strong overdispersion, not a geometric distribution.
+- **Winner errors** (`:2613-2622`): the "Possible problem" paragraph explains disappointing test errors that the fresh render no longer shows (MAPE: baseline 18.4%, stepwise 12.9%, lasso 13.3%).
+- **GAM considerations** (`:1712-1723`): check against the new smooth plots.
+- **Headline**: state the honest gain. `log(distance)` alone explains 86% of the variance (test MAPE 23.5%); the best model reaches about 17.8%.
+
+### 9. Causal-sounding claims
+
+"Runners from Africa/Asia are faster" and "females are faster at very long distances" (`:1240-1244`, `:1496-1501`) mostly reflect who enters which races (selection), not runner ability. Phrase them as associations and name the selection effect.
+
+## D. Presentation
+
+### 10. No conclusion
+
+`time.Rmd` ends after the DNF residual plots. Add a short summary: what was modelled, the main results, the limitations, and the next steps.
+
+### 11. Repository and readability
+
+- **The data links are dead.** The Google Drive links at `time.Rmd:15-16` return 404. Remove them, or point to wherever the data will be available.
+- **Old drafts.** `time-simple.Rmd` and `time-winner.Rmd` are drafts: delete them, or move them to an archive folder.
+- **The HTML is 27 MB.** `time.html` embeds hundreds of full-size plots, some with millions of points (e.g. the ITRA residual plots on 2.9M rows). Sample the points in plots and reduce the figure count.
+- **Typos.** For example "heteroschedasticity", "hypotesis", "intrepretation", "caputres", "partecipated", "individued".
+
+## Known limitations (not planned)
+
+- **Some weather values come from the wrong place.** Weather was looked up by city name, and some cities were geocoded to the wrong place (e.g. Ultra Mallorca at 18.7, −91.7, in Mexico). Mention it as a limitation.
+- **About 300 of 5.7M rows are dropped for nationality.** Their codes are missing from `nations.csv` or have no continent. The effect is negligible, and fixing it would shift the random samples and every number.
+- **`dataset-analysis.Rmd` fails on small subsets**, because some chunks sample 10 rows from filters that match fewer. This only affects test runs.
