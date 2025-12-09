@@ -15,9 +15,11 @@ Changes results: yes (only the affected tables).
 - **Stepwise CV is inconsistent with the other models.** `:1964-1971` doesn't pass `fix_data_fun`, so `elevation_gain_res` comes from an elevation model fitted on all the training data, including the validation fold. The other models refit it per fold.
 - **The example data uses wrong factor levels.** `:2228` uses `"tracks"`, `"roads"`, `"paths"`, but the levels are `"track"`, `"road"`, `"path"`, so the example predictions silently use the wrong terrain. `:2221-2225` also uses `log()` where the model uses `log1p()` (a negligible difference).
 
-### 2. Bugs in `dataset-analysis.Rmd`
+### 2. Bugs in `dataset-analysis.Rmd` ✅ Done
 
 Changes results: no effect on `time.Rmd` (checked).
+
+**Fixed:** the no-op date fix is removed and the text says the date of `2022/78956` is left as is; `2021/71789` now gets `elevation_loss / 10` (3360); the typo is fixed; the two plots set their limits inside the scales; the save chunk runs, and `scripts/dataset-analysis.R` no longer writes the CSVs itself. The new `data/trail-clean.csv` differs from the old one only in the elevation loss of `2021/71789` (72 rows), a relay that `time.Rmd` drops.
 
 - **The date fix does nothing, and the text is wrong.** `:280-294` says it fixes a race dated after 2022, but that race (`2022/78956`) is already dated 2023-09-23. The code replaces races dated 2013-01-01, and there are none. The data is unchanged, but the text and code should be removed or corrected. The race is also outside the stated 2013–2022 range (it's dropped later as "last-man-standing").
 - **The elevation loss fix uses the wrong variable.** `:959-967` sets the loss of `2021/71789` to `elevation_gain / 10` (350) instead of `elevation_loss / 10` (3360). `time.Rmd` drops this race as a relay, so only the cleaning notebook is affected.

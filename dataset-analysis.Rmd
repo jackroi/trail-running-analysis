@@ -277,23 +277,19 @@ trail$date <- replace(trail$date, trail$date < as.Date("2013-01-01"), NA)
 races$date <- replace(races$date, races$date < as.Date("2013-01-01"), NA)
 ```
 
-Similarly there is a race with date greater than 2023. By searching in
-internet we can fix it to the correct date:
+Similarly there is a race dated after 2022:
 
 ```{r pre_date4b}
 races |>
-  select(race_id, date) |>
+  select(race_id, name, date) |>
   filter(date > as.Date("2022-12-31"))
-
-trail$date <- replace(trail$date,
-                      trail$date == as.Date("2013-01-01"),
-                      as.Date("2023-09-23"))
-races$date <- replace(races$date,
-                      races$date == as.Date("2013-01-01"),
-                      as.Date("2023-09-23"))
 ```
 
-Now that the range of dates is correct, we can plot the histogram of dates,
+Its name says 2022, but it's dated 2023-09-23, and we couldn't find the
+correct date, so we leave it as it is. It's a backyard ultra
+("last-man-standing" format), and the time analysis drops it anyway.
+
+Now that the wrong dates are removed, we can plot the histogram of dates,
 both for the number of unique races, and for the number of participants.
 
 ```{r pre_date5, fig.width=10, fig.height=6}
@@ -842,8 +838,7 @@ races |>
              colour = "green",
              na.rm = TRUE) +
   xlim(0, 1500) +
-  ylim(0, 81000) +
-  scale_y_continuous(labels = scales::comma) +
+  scale_y_continuous(labels = scales::comma, limits = c(0, 81000)) +
   labs(x = "Distance (km)", y = "Elevation gain (m)",
        title = "Elevation gain by distance")
 ```
@@ -958,7 +953,7 @@ races$elevation_loss <- replace(races$elevation_loss,
 
 # `2021/71789`
 race_id <- "2021/71789"
-new_elevation_loss <- races$elevation_gain[races$race_id == race_id] / 10
+new_elevation_loss <- races$elevation_loss[races$race_id == race_id] / 10
 trail$elevation_loss <- replace(trail$elevation_loss,
                                 trail$race_id == race_id,
                                 new_elevation_loss)
@@ -1229,10 +1224,8 @@ races |>
   ggplot(aes(x = participants, y = true_participants)) +
   geom_point(shape = 1, na.rm = TRUE) +
   geom_abline(slope = 1, intercept = 0, colour = "red") +
-  xlim(0, 10000) +
-  ylim(0, 10000) +
-  scale_x_continuous(labels = scales::comma) +
-  scale_y_continuous(labels = scales::comma) +
+  scale_x_continuous(labels = scales::comma, limits = c(0, 10000)) +
+  scale_y_continuous(labels = scales::comma, limits = c(0, 10000)) +
   labs(x = "Participants", y = "True participants",
        title = "Participants vs true participants")
 ```
@@ -1572,7 +1565,7 @@ The maximum elevation reached during the race in meters.
 There are several missing values.
 
 ```{r pre_elevation_max, fig.width=10, fig.height=6}
-summary(races$elevation_max1)
+summary(races$elevation_max)
 
 # boxplot
 p1 <- races |>
@@ -2576,7 +2569,7 @@ rows is still quite large.
 
 Finally, we save the data to csv.
 
-```{r save_data, eval=FALSE}
+```{r save_data, cache=FALSE}
 # save data to csv
 write.csv(trail,
           "data/trail-clean.csv",
