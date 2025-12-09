@@ -46,9 +46,11 @@ Also: the change shifted the shared random stream, and with it the samples of th
 
 Use either the residual or `log1p(elevation_gain)` in each model, not both. The residual is the more interpretable choice ("more climbing than usual for this distance").
 
-### 4. Cross-validation leaks between races
+### 4. Cross-validation leaks between races ✅ Done
 
 Changes results: yes (CV errors will likely go up).
+
+**Fixed:** a new `race_folds()` assigns whole races to folds. `compute_k_fold_cv_errors` uses it, and so does every `cv.glmnet` call (`foldid`), so the choice of λ no longer leaks either. CV MAPE: ridge 18.4% → 18.85%, lasso 17.8% → 18.0%, GAM 17.7% → 17.8%. The stepwise CV MSE jumps to 1754 (MAPE 17.9%): a few predictions are extremely wrong, likely because `I(distance^3)` and `I(elevation_gain^2)` extrapolate when a fold leaves out races outside the training range. Ridge and lasso choose a larger λ, so their test errors change slightly (lasso test MAPE 17.75% → 17.83%). The text notes the change and explains the stepwise result.
 
 `compute_k_fold_cv_errors` (`:301`) builds folds from rows, so runners from the same race land in both the training and validation folds. Their errors are strongly correlated (shown at `:1736` onward), so the CV errors are optimistic. Build the folds by `race_id`, as the train/test split already does.
 

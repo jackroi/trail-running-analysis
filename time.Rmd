@@ -298,6 +298,15 @@ build_error_table <- function(...) {
   return(error_table)
 }
 
+race_folds <- function(race_id, k = 10) {
+  # Assign each race to one of k folds, so that all the results of a race
+  # are in the same fold. The results of the same race are correlated, so
+  # splitting them between folds would make the validation optimistic.
+  races <- unique(race_id)
+  race_fold <- sample(rep(seq_len(k), length.out = length(races)))
+  race_fold[match(race_id, races)]
+}
+
 compute_k_fold_cv_errors <- function(fit_function,
                                      predict_function,
                                      error_function,
@@ -305,8 +314,8 @@ compute_k_fold_cv_errors <- function(fit_function,
                                      response,
                                      k,
                                      fix_data_fun = NULL) {
-  # Create k equally sized folds
-  folds <- cut(seq(1, nrow(data)), breaks = k, labels = FALSE)
+  # Create k folds of whole races
+  folds <- race_folds(data$race_id, k)
 
   # Initialize a list to store error metrics for each fold
   error_list <- list()
@@ -1544,9 +1553,13 @@ Here we fit a ridge regression using cross validation to select the
 best value of the regularization parameter $\lambda$.
 The cross validation is performed using the Mean Squared Error (MSE)
 (on the log of the time) as goodness of fit criteria.
+Each fold contains whole races (see `race_folds()`): the results of the
+same race are correlated, so splitting a race between the folds would
+make the validation error optimistic.
 
 ```{r ridge}
-cv_ridge <- cv.glmnet(time_formula_full, data = trail1, alpha = 0)
+cv_ridge <- cv.glmnet(time_formula_full, data = trail1, alpha = 0,
+                      foldid = race_folds(trail1$race_id))
 ```
 
 Here it is the plot of the cross validation error as a function of
@@ -1614,7 +1627,8 @@ The cross validation is performed using the Mean Squared Error (MSE)
 (on the log of the time) as goodness of fit criteria.
 
 ```{r lasso}
-cv_lasso <- cv.glmnet(time_formula_full, data = trail1, alpha = 1)
+cv_lasso <- cv.glmnet(time_formula_full, data = trail1, alpha = 1,
+                      foldid = race_folds(trail1$race_id))
 ```
 
 Here it is the plot of the cross validation error as a function of
@@ -1939,7 +1953,13 @@ t <- build_error_table(base = err_base,
 round(t, 4)
 ```
 
-The cross validation errors:
+The cross validation errors. As for $\lambda$, each fold contains whole
+races, as the train/test split does.
+
+*Note: an earlier version of this analysis built the folds from rows, so
+runners of the same race were in both the training and the validation
+folds, and the cross validation errors were optimistic. The same holds
+for the choice of $\lambda$ in ridge and lasso.*
 
 ```{r cv_errors}
 # cross validation errors
@@ -1985,7 +2005,8 @@ err_step <- compute_k_fold_cv_errors(fit_function,
 
 # ridge
 fit_function <- function(data) {
-  cv.glmnet(time_formula_full, data = data, alpha = 0)
+  cv.glmnet(time_formula_full, data = data, alpha = 0,
+            foldid = race_folds(data$race_id))
 }
 predict_function <- function(model, data) {
   exp(predict(model, data, s = "lambda.1se"))
@@ -2000,7 +2021,8 @@ err_ridge <- compute_k_fold_cv_errors(fit_function,
 
 # lasso
 fit_function <- function(data) {
-  cv.glmnet(time_formula_full, data = data, alpha = 1)
+  cv.glmnet(time_formula_full, data = data, alpha = 1,
+            foldid = race_folds(data$race_id))
 }
 predict_function <- function(model, data) {
   exp(predict(model, data, s = "lambda.1se"))
@@ -2072,6 +2094,12 @@ predictors, and thus it's less interpretable.
 The stepwise model has less predictors, and it's more interpretable.
 The errors are often quite good, but it has some really bad errors,
 sometimes, that makes think it suffer a bit of overfitting.
+This shows in the cross validation: its MAPE is in line with the other
+models, but its MSE is huge, so a few predictions are extremely wrong.
+The model includes `I(distance^3)` and `I(elevation_gain^2)`, that
+likely extrapolate badly when a fold leaves out races longer or hillier
+than the ones it's trained on. With the folds built from rows, every
+race had some runners in the training folds, so this didn't show.
 
 The GAM model with the smoothing splines has similar errors on the
 training, cross validation, and test data, so it doesn't overfit.
@@ -2506,7 +2534,8 @@ format(round(result, 4), scientific = FALSE)
 The next model we can try is a lasso regression.
 
 ```{r lasso_winner}
-cv_lasso_w <- cv.glmnet(time_formula_full, data = trail2, alpha = 1)
+cv_lasso_w <- cv.glmnet(time_formula_full, data = trail2, alpha = 1,
+                        foldid = race_folds(trail2$race_id))
 ```
 
 Here it is the plot of the cross validation error as a function of
@@ -2603,7 +2632,8 @@ err_step <- compute_k_fold_cv_errors(fit_function,
 
 # lasso
 fit_function <- function(data) {
-  cv.glmnet(time_formula_full, data = data, alpha = 1)
+  cv.glmnet(time_formula_full, data = data, alpha = 1,
+            foldid = race_folds(data$race_id))
 }
 predict_function <- function(model, data) {
   exp(predict(model, data, s = "lambda.1se"))
