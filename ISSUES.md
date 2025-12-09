@@ -31,9 +31,13 @@ Changes results: no effect on `time.Rmd` (checked).
 
 ## B. Methodology
 
-### 3. `elevation_gain_res` is exactly collinear with the log terms
+### 3. `elevation_gain_res` is exactly collinear with the log terms ✅ Done
 
 Changes results: yes.
+
+**Fixed:** the six formulas with both terms (time, winner, and the four DNF models) keep only `elevation_gain_res`; the GAM keeps `s(elevation_gain_res)` and drops `s(elevation_gain)`; the two ITRA models built on `log(distance) * log1p(elevation_gain)` drop the residual instead (issue 7 revisits them). No model has singular coefficients any more, and stepwise adds the residual second, after `log(distance)`. Test MAPE: stepwise and lasso 17.75% (unchanged), ridge 18.2% → 18.5%, GAM 17.55% → 17.65%. The text notes the change, and the predictor lists in the stepwise, ridge, and lasso paragraphs are updated.
+
+Also: the change shifted the shared random stream, and with it the samples of the winner, ITRA, and DNF sections. Those sections now set their own seed before their split, so code changes above them no longer reshuffle their samples; this changed their samples once. The main section's split depends only on the fixed EDA chunks before it, so it keeps its seed and its numbers.
 
 `elevation_gain_res = log1p(elevation_gain) − a − b·log(distance)`, and both of those terms are already in the formulas. As a result:
 - stepwise picks one of two exactly tied terms, and the choice flipped between the 2024 and 2026 renders (same fit, different coefficients)

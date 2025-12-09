@@ -980,13 +980,12 @@ take the following decisions:
 7. **Elevation gain** and **distance** are highly correlated, and it's
   expected for trail running races. An interesting way of capture more
   information from these variables is to create a new predictor
-  `elevation_gain_res = elevation_gain - f(distance)`, where `f` is a
-  function that tries to capture the relationship between the two variables.
-  This could be useful to capture the fact that the elevation gain is
-  above or below the expected value for a given distance.
-  In particular we can try to fit a generalized additive model (GAM)
-  using a spline function to predict the log of the elevation gain,
-  and then use the residuals of the model as the new predictor.
+  `elevation_gain_res = log1p(elevation_gain) - f(distance)`, where `f` is
+  a function that tries to capture the relationship between the two
+  variables. This could be useful to capture the fact that the elevation
+  gain is above or below the expected value for a given distance.
+  In particular we can fit a linear model of the log of the elevation gain
+  on the log of the distance, and use its residuals as the new predictor.
 
 #### Elevation gain residuals
 
@@ -1269,6 +1268,18 @@ there seemed to be an unexplained quadratic relationship between the
 distance and the time. The same for other predictors.
 This formula will be useful as parameter for the model selection procedure.
 
+The formula doesn't include `log1p(elevation_gain)`, because
+`elevation_gain_res` is a linear combination of it and `log(distance)`:
+with all three in the model, one of them is redundant, and the
+coefficients can't be identified. We keep the residual, since it's easier
+to interpret: more (or less) climbing than usual for the distance.
+The same holds for the other models in this analysis.
+
+*Note: an earlier version of this analysis included both, so the
+stepwise selection picked one of two exactly tied predictors, ridge and
+lasso split the weight between them arbitrarily, and the DNF models had
+an `NA` coefficient.*
+
 ```{r formula}
 time_formula_null <- with(trail1, log(time) ~ 1)
 
@@ -1277,7 +1288,6 @@ time_formula_full <- with(trail1, log(time) ~ distance
                                             + I(distance^3)
                                             + log(distance)
                                             + elevation_gain
-                                            + log1p(elevation_gain)
                                             + I(elevation_gain^2)
                                             + elevation_change
                                             + elevation_gain_res
@@ -1394,7 +1404,7 @@ Some considerations:
 * The algorithm has selected a model with `r length(coef(step_mod))`
   coefficients.
 * The first predictors added are the `log(distance)`,
-  the `log1p(elevation_gain)`, the `runner_continent`, and the
+  the `elevation_gain_res`, the `runner_continent`, and the
   `gender`. This is in accordance to what we have seen in the
   data visualization section, where these predictors seemed to be
   the most important ones.
@@ -1560,8 +1570,8 @@ one standard error.
 The path plot helps to understand which are the predictors that are
 more important for the model.
 In this particular case, the most important predictors are the
-`log(distance)`, the `log1p(elevation_gain)`, the `runner_continent`,
-the `elevation_gain_res`, the `gender`, and the `terrain_type_roads`.
+`log(distance)`, the `runner_continent`, the `elevation_gain_res`,
+the `gender`, and the `terrain_type_roads`.
 
 ```{r ridge_path_plot, fig.width=12, fig.height=12}
 # path plot
@@ -1627,7 +1637,7 @@ of the regularization parameter $\lambda$.
 The path plot helps to understand which are the predictors that are
 more important for the model.
 In this particular case, the most important predictors are the
-`log(distance)`, the `log1p(elevation_gain)`, the `runner_continent`,
+`log(distance)`, the `runner_continent`, the `elevation_gain_res`,
 the `gender` and the `terrain_type_roads`.
 
 ```{r lasso_path_plot, fig.width=12, fig.height=12}
@@ -1680,10 +1690,12 @@ smoothing splines for many of the most important predictors.
 We didn't include interaction between predictors,
 since adding them made the model too complex, and it
 performance degraded a lot.
+As in the linear models, the elevation gain enters only through
+`s(elevation_gain_res)`: `s(distance)` and `s(elevation_gain)` together
+could already reproduce a linear effect of the residual.
 
 ```{r splines, fig.width=10, fig.height=6}
 time_formula_splines <- with(trail1, log(time) ~ s(distance)
-                                          + s(elevation_gain)
                                           + s(elevation_change)
                                           + s(elevation_gain_res)
                                           + terrain_type
@@ -2297,7 +2309,16 @@ We can keep apart a fraction of the data to use as test set. This will be
 useful to evaluate the performance of the models on unseen data.
 We make sure to keep results from same race only on train or only on test.
 
+*Note: this section, and the ITRA points and DNF sections, set their own
+random seed, so that changes in the code above don't change their random
+samples. An earlier version of this analysis used a single seed for the
+whole notebook, so its samples in these sections are different.*
+
 ```{r train_test_split_winner_time}
+# fixed seed per section, so that code changes in the previous sections
+# don't change the random samples of this one
+set.seed(123)
+
 num <- trail2 |>
   distinct(race_id) |>
   nrow()
@@ -2352,7 +2373,6 @@ time_formula_full <- with(trail2, log(time) ~ distance
                                             + I(distance^3)
                                             + log(distance)
                                             + elevation_gain
-                                            + log1p(elevation_gain)
                                             + I(elevation_gain^2)
                                             + elevation_change
                                             + elevation_gain_res
@@ -2809,6 +2829,10 @@ As always, we split the dataset into train and test set, to have
 some unseen data to test the model on.
 
 ```{r train_test_split_itra_points}
+# fixed seed per section, so that code changes in the previous sections
+# don't change the random samples of this one
+set.seed(123)
+
 num <- trail3 |>
   distinct(race_id) |>
   nrow()
@@ -2920,11 +2944,13 @@ which contains the interaction between the logarithm of the distance
 and of the elevation gain.
 
 We can also try to fit a model with all the predictors.
+Since it keeps the interaction between the log of the distance and the
+log of the elevation gain, it doesn't include `elevation_gain_res`, which
+is a linear combination of the two.
 
 ```{r itra_points_model6}
 itra_mod_all <- multinom(itra_points ~ log(distance) * log1p(elevation_gain)
                                        + elevation_change
-                                       + elevation_gain_res
                                        + elevation_delta
                                        + longest_ascent
                                        + terrain_type
@@ -2986,7 +3012,6 @@ and use the predicted probabilities as a proxy for the ITRA points.
 ```{r itra_points_model2222222222222222}
 itra_points_proxy <- as.numeric(as.character(trail3$itra_points)) / 6
 itra_mod6 <- glm(itra_points_proxy ~ log(distance) * log1p(elevation_gain)
-                                     + elevation_gain_res
                                      + elevation_delta
                                      + terrain_type
                                      + terrain_type : log(distance),
@@ -3141,6 +3166,10 @@ dim(trail4)
 Use the races after 2022 as test set.
 
 ```{r train_test_split_dnf}
+# fixed seed per section, so that code changes in the previous sections
+# don't change the random samples of this one
+set.seed(123)
+
 # test set
 trail4_test <- trail4 |>
   filter(date >= as.Date("2022-01-01", "%Y-%m-%d"))
@@ -3182,7 +3211,6 @@ First we can try to model the proportion of DNFs.
 dnf_mod1 <- glm(dnf ~ distance
                            + log(distance)
                            + elevation_gain
-                           + log1p(elevation_gain)
                            + elevation_change
                            + elevation_gain_res
                            + terrain_type_roads
@@ -3249,7 +3277,6 @@ The estimated standard errors are very small, due to overdispersion.
 pois_mod <- glm(dnf_count ~ distance
                  + log(distance)
                  + elevation_gain
-                 + log1p(elevation_gain)
                  + elevation_change
                  + elevation_gain_res
                  + terrain_type_roads
@@ -3279,7 +3306,6 @@ And the estimated standard errors are larger.
 qpois_mod <- glm(dnf_count ~ distance
                  + log(distance)
                  + elevation_gain
-                 + log1p(elevation_gain)
                  + elevation_change
                  + elevation_gain_res
                  + terrain_type_roads
@@ -3308,7 +3334,6 @@ Finally we can try a negative binomial model.
 negbin_mod <- MASS::glm.nb(dnf_count ~ distance
                  + log(distance)
                  + elevation_gain
-                 + log1p(elevation_gain)
                  + elevation_change
                  + elevation_gain_res
                  + terrain_type_roads
