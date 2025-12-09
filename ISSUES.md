@@ -77,9 +77,16 @@ Related problems to address at the same point:
 - **The p-values and confidence intervals are invalid.** They ignore the clustering (the effective sample size is closer to the number of races than to 443k rows), they come after stepwise selection, and the residuals are heavy-tailed. The text half-acknowledges this; it should say so clearly, or report cluster-robust or mixed-model inference instead.
 - **`exp(predict(...))` predicts the median, not the mean** (retransformation bias). This affects the MSE comparisons; MAPE is less affected. At least mention it.
 
-### 6. DNF analysis methodology
+### 6. DNF analysis methodology ✅ Done
 
 Changes results: yes.
+
+**Fixed:**
+- Logistic model: evaluated on the 2022 test set too. The text explains why the 95% accuracy at 0.5 is meaningless (220 predicted DNFs out of 65k), and reports AUC (0.75 train, 0.74 test), the Youden threshold chosen on train (0.052) and applied to test (sensitivity 61%, specificity 74%), and a calibration table and plot by decile (slight under-prediction).
+- Count models: shared formula with `offset(log(true_participants))` and `log(true_participants)` as a predictor. Quasipoisson dispersion 33.5, negative binomial θ = 0.11 (the text no longer says "geometric"). New quasibinomial model of the DNF proportion. A baseline (average DNF share × participants) to compare with.
+- Test MAE per race: Poisson and quasibinomial 8.5, negative binomial 9.5, baseline 10.9. The negative binomial weights races evenly, so it fits large races worse, and its coefficients differ (`log(distance)` 0.50 vs 1.27); the text explains this. Doubling the participants multiplies the DNF rate by about 1.1 (quasipoisson).
+- Also found and fixed: the race-level data was built from a 50% sample of runners, which keeps almost all large races and drops some small ones (15,670 → 15,755 train races; a small effect at full scale). It's now built before sampling.
+- Only the negative binomial residual plots are kept (the Poisson ones repeated the same pattern).
 
 - **The Poisson and negative binomial models have no exposure offset.** `true_participants` enters as a linear predictor. A count of DNFs should use `offset(log(true_participants))`, or model the proportion with a binomial GLM (DNFs out of participants).
 - **The logistic model looks accurate only because DNFs are rare.** At a 0.5 threshold its 95% accuracy equals the share of finishers, and it predicts only 194 DNFs out of about 65k. Report AUC and calibration, and use the ROC threshold consistently in the text.
