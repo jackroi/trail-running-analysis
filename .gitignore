@@ -174,3 +174,6 @@ $RECYCLE.BIN/
 # Custom
 data/*
 !data/.gitkeep
+
+# Local reproduction runs (outputs, knitr caches, data subsets)
+runs/
