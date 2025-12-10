@@ -48,7 +48,7 @@ Measured on a machine with 6 cores and 31 GB RAM. The subsets of `time.Rmd` take
 | `dataset-analysis.Rmd` | full | 14.5 min | 11.4 GB |
 | `time.Rmd` | 5% of races | 3 min | 1.5 GB |
 | `time.Rmd` | 20% of races | 8 min | 3.6 GB |
-| `time.Rmd` | full | 25 min | 14.3 GB |
+| `time.Rmd` | full | 24 min | 15.2 GB |
 
 Peak memory of the full `time.Rmd` render varies by a few GB between runs (14–21 GB seen), so the 24 GB cap leaves little margin.
 

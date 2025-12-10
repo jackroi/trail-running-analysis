@@ -8,6 +8,8 @@ The order follows the same rule as before: check model diagnostics and code firs
 
 ### 1. Hidden fitting warnings, `itra_mod_all` separation, and minor code cruft
 
+**Status: done.** Diagnostics showed that `itra_mod5` and `itra_mod_all` stopped at the default 100 `multinom` iterations without converging; all `multinom` fits now use `maxit = 1000` (this changes the `itra_mod5` and `itra_mod_all` results, noted in the text). The mixed models, GLMs, `glm.nb`, `polr` and the GAM converge. Warnings are now on globally, with the known harmless ones handled per chunk.
+
 Changes results: no (unless diagnostics reveal a convergence problem that needs fixing).
 
 - **Global `warning = FALSE` hides fitting/convergence warnings.** `time.Rmd:47` suppresses warnings across the entire notebook (and sets `error = TRUE`), so any `lmer`, `glm`, `glm.nb`, or `multinom` convergence warnings are invisible in `time.html`. Verify that `mixed_step`, `mixed_short`, `itra_mod*`, and the DNF models converge cleanly (e.g., inspect `model@optinfo$conv`, `model$converged`, or check a test run with `warning = TRUE` on modeling chunks).

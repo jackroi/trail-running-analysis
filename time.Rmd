@@ -44,7 +44,9 @@ understand if we can predict the number of DNFs.
 ```{r setup, include=FALSE, cache=FALSE}
 knitr::opts_chunk$set(echo = TRUE, cache = TRUE, cache.lazy = FALSE,
                       autodep = TRUE, error = TRUE, message=FALSE,
-                      warning=FALSE,
+                      # warnings are shown; the chunks with known harmless
+                      # warnings turn them off one by one
+                      warning=TRUE,
                       # 1x images (about the width of the page): 2x doubles
                       # the size of the HTML
                       fig.retina = 1)
@@ -201,7 +203,10 @@ ggResidualPlots <- function(model, frac = 1, max_points = 20000) {
   fitted_plot <- ggplot(df, aes(x = .fitted, y = .resid)) +
     geom_point() +
     geom_hline(yintercept = 0, linetype = "dashed") +
-    geom_smooth(method = "gam", formula = ) +
+    # e.g. a model with a single factor has few distinct fitted values
+    geom_smooth(method = "gam",
+                formula = y ~ s(x, bs = "cs",
+                                k = min(10, n_distinct(df$.fitted)))) +
     labs(x = "Fitted values", y = "Residuals")
 
   rows <- ceiling(length(plots) / 2)
@@ -1065,13 +1070,8 @@ of multiple runners for the same race), we need to keep only one of them,
 otherwise we would be weighting more the races with more participants.
 
 ```{r elevation_gain_residuals2, fig.width=10, fig.height=6}
-fit_elevation_mod <- function(train_df, test_df, residual_diagnostic = FALSE) {
+fit_elevation_mod <- function(train_df, residual_diagnostic = FALSE) {
   elev_train <- train_df |>
-    distinct(race_id, .keep_all = TRUE) |>
-    select(distance, elevation_gain)
-
-  # not needed
-  elev_test <- test_df |>
     distinct(race_id, .keep_all = TRUE) |>
     select(distance, elevation_gain)
 
@@ -1087,7 +1087,7 @@ fit_elevation_mod <- function(train_df, test_df, residual_diagnostic = FALSE) {
   return(mod)
 }
 
-elev_mod <- fit_elevation_mod(trail1, trail1_test, residual_diagnostic = TRUE)
+elev_mod <- fit_elevation_mod(trail1, residual_diagnostic = TRUE)
 ```
 
 The model captures `r round(summary(elev_mod)$r.squared, 2) * 100`% of the
@@ -1177,7 +1177,8 @@ Here it is the correlation heatmap of the transformed dataset.
 
 ```{r data_corr2, fig.width=12, fig.height=12}
 trail1 |>
-  select(-race_id, -terrain_type, -gender, -weather, -date, -rank) |>
+  select(-race_id, -terrain_type, -gender, -weather, -runner_continent,
+         -date, -rank) |>
   relocate(time, .after = last_col()) |>
   ggcorr(label = TRUE, hjust = 0.85, size = 3, layout.exp = 2)
 ```
@@ -1668,7 +1669,7 @@ In this particular case, the most important predictors are the
 `log(distance)`, the `runner_continent`, the `elevation_gain_res`,
 the `gender`, and the `terrain_type_roads`.
 
-```{r ridge_path_plot, fig.width=12, fig.height=12}
+```{r ridge_path_plot, fig.width=12, fig.height=12, warning=FALSE}
 # path plot
 gg_pathplot(cv_ridge, max_overlaps = 10)
 ```
@@ -1741,7 +1742,7 @@ In this particular case, the most important predictors are the
 `log(distance)`, the `runner_continent`, the `elevation_gain_res`,
 the `gender` and the `terrain_type_roads`.
 
-```{r lasso_path_plot, fig.width=12, fig.height=12}
+```{r lasso_path_plot, fig.width=12, fig.height=12, warning=FALSE}
 gg_pathplot(cv_lasso)
 ```
 
@@ -2060,8 +2061,12 @@ We fit two versions:
 * `mixed_short`: a short formula with the main predictors, easier to read.
 
 ```{r mixed_models}
+# check.scaleX = "ignore": lme4 warns that the predictors have very different
+# scales (e.g. the polynomial terms of the distance and age), which is only
+# a numerical advice: the fits converge (see below)
+lmer_ctrl <- lmerControl(check.scaleX = "ignore")
 mixed_step <- lmer(update(formula(step_mod), . ~ . + (1 | race_id)),
-                   data = trail1)
+                   data = trail1, control = lmer_ctrl)
 
 mixed_short <- lmer(log(time) ~ log(distance)
                     + elevation_gain_res
@@ -2073,7 +2078,16 @@ mixed_short <- lmer(log(time) ~ log(distance)
                     + runner_continent
                     + gender : log(distance)
                     + (1 | race_id),
-                    data = trail1)
+                    data = trail1, control = lmer_ctrl)
+```
+
+Both fits converge without warnings, and they are not singular (the race
+variance is not estimated at zero):
+
+```{r mixed_models_convergence}
+sapply(list(mixed_step = mixed_step, mixed_short = mixed_short),
+       \(m) c(warnings = length(m@optinfo$conv$lme4$messages),
+              singular = isSingular(m)))
 ```
 
 #### Variance split
@@ -2267,7 +2281,7 @@ fix_data_function <- function(train, test) {
   # modify the train and test data of the cross validation
   # to add the elevation_gain_res variable computed by fitting
   # the model on the train data only (to avoid data leakage)
-  elev_mod <- fit_elevation_mod(train, test)
+  elev_mod <- fit_elevation_mod(train)
 
   return(list(
     train = train |>
@@ -2349,7 +2363,8 @@ err_gam <- compute_k_fold_cv_errors(fit_function,
 predict_function <- function(model, data) {
   exp(predict(model, data, re.form = NA))
 }
-fit_function <- function(data) lmer(formula(mixed_step), data = data)
+fit_function <- function(data) lmer(formula(mixed_step), data = data,
+                                     control = lmer_ctrl)
 err_mixed_step <- compute_k_fold_cv_errors(fit_function,
                                            predict_function,
                                            regr_errors,
@@ -2358,7 +2373,8 @@ err_mixed_step <- compute_k_fold_cv_errors(fit_function,
                                            fix_data_fun = fix_data_function,
                                            k = 10)
 
-fit_function <- function(data) lmer(formula(mixed_short), data = data)
+fit_function <- function(data) lmer(formula(mixed_short), data = data,
+                                     control = lmer_ctrl)
 err_mixed_short <- compute_k_fold_cv_errors(fit_function,
                                             predict_function,
                                             regr_errors,
@@ -2736,7 +2752,7 @@ Use the previously defined function to transform the dataset, by adding
 and removing some predictors.
 
 ```{r transform_dataset_winner}
-elev_mod <- fit_elevation_mod(trail2, trail2_test)
+elev_mod <- fit_elevation_mod(trail2)
 
 trail2 <- transform_dataset(trail2, elev_mod, nations)
 trail2_test <- transform_dataset(trail2_test, elev_mod, nations)
@@ -2914,7 +2930,7 @@ plot(cv_lasso_w)
 Here, instead, it's the plot of the coefficients of the model as a function
 of the regularization parameter $\lambda$.
 
-```{r lasso_path_plot_winner, fig.width=12, fig.height=12}
+```{r lasso_path_plot_winner, fig.width=12, fig.height=12, warning=FALSE}
 gg_pathplot(cv_lasso_w)
 ```
 
@@ -2967,7 +2983,7 @@ fix_data_function <- function(train, test) {
   # modify the train and test data of the cross validation
   # to add the elevation_gain_res variable computed by fitting
   # the model on the train data only (to avoid data leakage)
-  elev_mod <- fit_elevation_mod(train, test)
+  elev_mod <- fit_elevation_mod(train)
 
   return(list(
     train = train |>
@@ -3320,7 +3336,7 @@ Use the previously defined function to transform the dataset, by adding
 and removing some predictors.
 
 ```{r transform_dataset_itra_points}
-elev_mod <- fit_elevation_mod(trail3, trail3_test)
+elev_mod <- fit_elevation_mod(trail3)
 
 trail3 <- transform_dataset(trail3, elev_mod, nations)
 trail3_test <- transform_dataset(trail3_test, elev_mod, nations)
@@ -3351,29 +3367,41 @@ with the logarithm of the distance.
 
 We can start by trying a simple model with just the distance as predictor.
 
+The default of 100 iterations of `multinom` is not enough for the larger
+models below, so we raise it to 1000 and check the convergence after the
+fits.
+
+*Note: an earlier version of this analysis used the default, so
+`itra_mod5` and `itra_mod_all` stopped before converging, with a higher
+deviance and slightly different accuracies.*
+
 ```{r itra_points_model1}
-itra_mod1 <- multinom(itra_points ~ distance, data = trail3, trace = FALSE)
+itra_mod1 <- multinom(itra_points ~ distance,
+                      data = trail3, trace = FALSE, maxit = 1000)
 summary(itra_mod1, Wald.ratios = TRUE)
 ```
 
 Now we can try with the logarithm of the distance.
 
 ```{r itra_points_model2}
-itra_mod2 <- multinom(itra_points ~ log(distance), data = trail3, trace = FALSE)
+itra_mod2 <- multinom(itra_points ~ log(distance),
+                      data = trail3, trace = FALSE, maxit = 1000)
 summary(itra_mod2, Wald.ratios = TRUE)
 ```
 
 We can also try to add the elevation gain as predictor.
 
 ```{r itra_points_model3}
-itra_mod3 <- multinom(itra_points ~ distance + elevation_gain, data = trail3, trace = FALSE)
+itra_mod3 <- multinom(itra_points ~ distance + elevation_gain,
+                      data = trail3, trace = FALSE, maxit = 1000)
 summary(itra_mod3, Wald.ratios = TRUE)
 ```
 
 We can also try to add the logarithm of the elevation gain as predictor.
 
 ```{r itra_points_model4}
-itra_mod4 <- multinom(itra_points ~ log(distance) + log1p(elevation_gain), data = trail3, trace = FALSE)
+itra_mod4 <- multinom(itra_points ~ log(distance) + log1p(elevation_gain),
+                      data = trail3, trace = FALSE, maxit = 1000)
 summary(itra_mod4, Wald.ratios = TRUE)
 ```
 
@@ -3381,8 +3409,17 @@ And also an interaction between the logarithm of the distance and of
 the elevation gain.
 
 ```{r itra_points_model5}
-itra_mod5 <- multinom(itra_points ~ log(distance) * log1p(elevation_gain), data = trail3, trace = FALSE)
+itra_mod5 <- multinom(itra_points ~ log(distance) * log1p(elevation_gain),
+                      data = trail3, trace = FALSE, maxit = 1000)
 summary(itra_mod5, Wald.ratios = TRUE)
+```
+
+All the fits converge (`convergence` is 0, while 1 would mean that the
+iteration limit was reached):
+
+```{r itra_points_convergence}
+sapply(list(itra_mod1, itra_mod2, itra_mod3, itra_mod4, itra_mod5),
+       \(m) m$convergence)
 ```
 
 ```{r itra_points_aic}
@@ -3392,6 +3429,13 @@ BIC(itra_mod1, itra_mod2, itra_mod3, itra_mod4, itra_mod5)
 
 All the previous models have all the predictors clearly significant,
 as confirmed by the Wald ratios (all abundantly above 2 in absolute value).
+However, the Wald ratios of the intercepts of `itra_mod3` and `itra_mod5`
+(thousands or more, with about `r scales::comma(nrow(trail3))` races) are
+not plausible. The standard errors of `multinom` come from a numerically
+estimated Hessian, which seems badly conditioned for these models
+(elevation gain in meters next to the distance, or the interaction), so
+their exact values shouldn't be trusted: we compare the models with AIC,
+BIC and accuracy instead.
 
 The AIC and BIC values give clear preference to the model `itra_mod5`,
 which contains the interaction between the logarithm of the distance
@@ -3409,11 +3453,25 @@ itra_mod_all <- multinom(itra_points ~ log(distance) * log1p(elevation_gain)
                                        + longest_ascent
                                        + terrain_type
                                        + terrain_type : log(distance),
-                         data = trail3, trace = FALSE)
+                         data = trail3, trace = FALSE, maxit = 1000)
+itra_mod_all$convergence
 summary(itra_mod_all, Wald.ratios = TRUE)
 ```
 
-The not significant predictors are:
+This fit is unstable. Almost no road race has 5 or 6 ITRA points (the
+road races are very few, as the following table shows), so the
+coefficients of `terrain_typeroad` for these levels drift towards
+infinity (quasi-complete separation): their standard errors are `NaN` or
+absurdly small, and so are their Wald statistics. As for `itra_mod5`,
+the Wald statistics of the other coefficients are also implausibly large
+(up to millions for the intercepts), so the standard errors of this
+model can't be trusted.
+
+```{r itra_points_model6_separation}
+table(terrain_type = trail3$terrain_type, itra_points = trail3$itra_points)
+```
+
+Keeping this in mind, the not significant predictors are:
 
 ```{r itra_points_model6_sig}
 tidy(itra_mod_all) |>
@@ -3421,14 +3479,20 @@ tidy(itra_mod_all) |>
   select(term, y.level, p.value)
 ```
 
-```{r itra_points_model6_sig2}
-```
-
 ```{r itra_points_aic2}
-AIC(itra_mod1, itra_mod2, itra_mod3, itra_mod4, itra_mod5, itra_mod_all)
-BIC(itra_mod1, itra_mod2, itra_mod3, itra_mod4, itra_mod5, itra_mod_all)
+itra_aic2 <- AIC(itra_mod1, itra_mod2, itra_mod3, itra_mod4, itra_mod5, itra_mod_all)
+itra_bic2 <- BIC(itra_mod1, itra_mod2, itra_mod3, itra_mod4, itra_mod5, itra_mod_all)
+itra_aic2
+itra_bic2
 ```
 
+The AIC of `itra_mod_all` is
+`r round(itra_aic2["itra_mod_all", "AIC"])`, against
+`r round(itra_aic2["itra_mod5", "AIC"])` for `itra_mod5`. The BIC, which
+penalizes its `r itra_aic2["itra_mod_all", "df"]` parameters (against
+`r itra_aic2["itra_mod5", "df"]`) more strongly, is
+`r round(itra_bic2["itra_mod_all", "BIC"])`, against
+`r round(itra_bic2["itra_mod5", "BIC"])`.
 
 Contingency table of the observed and predicted ITRA points.
 
@@ -3443,7 +3507,7 @@ mean(predict(itra_mod5, trail3_test) == trail3_test$itra_points)
 ```
 
 ```{r itra_points_model6_table}
-# contingency table mod5
+# contingency table mod_all
 table(preds = predict(itra_mod_all, trail3), true = trail3$itra_points)
 table(preds = predict(itra_mod_all, trail3_test), true = trail3_test$itra_points)
 
@@ -3451,6 +3515,19 @@ table(preds = predict(itra_mod_all, trail3_test), true = trail3_test$itra_points
 mean(predict(itra_mod_all, trail3) == trail3$itra_points)
 mean(predict(itra_mod_all, trail3_test) == trail3_test$itra_points)
 ```
+
+The extra predictors don't help: `itra_mod_all` is less accurate than
+`itra_mod5` on the test set
+(`r sprintf("%.1f", 100 * mean(predict(itra_mod_all, trail3_test) == trail3_test$itra_points))`%
+against
+`r sprintf("%.1f", 100 * mean(predict(itra_mod5, trail3_test) == trail3_test$itra_points))`%),
+while on the train set the accuracies are
+`r sprintf("%.1f", 100 * mean(predict(itra_mod_all, trail3) == trail3$itra_points))`%
+and
+`r sprintf("%.1f", 100 * mean(predict(itra_mod5, trail3) == trail3$itra_points))`%.
+Its lower deviance doesn't translate into better predicted levels, and
+together with the unstable coefficients this makes the simpler
+`itra_mod5` preferable.
 
 
 
@@ -3463,7 +3540,9 @@ There are models specifically designed for this kind of data, but a simple
 approach we could try is to fit a binary logistic regression model
 and use the predicted probabilities as a proxy for the ITRA points.
 
-```{r itra_points_model2222222222222222}
+```{r itra_points_binomial_proxy, warning=FALSE}
+# warning=FALSE: glm warns about the non-integer number of successes of the
+# proxy, which is expected here
 itra_points_proxy <- as.numeric(as.character(trail3$itra_points)) / 6
 itra_mod6 <- glm(itra_points_proxy ~ log(distance) * log1p(elevation_gain)
                                      + elevation_delta
@@ -3481,7 +3560,7 @@ summary(itra_mod8)
 predict_itra_points <- function(model, data) {
   probs <- predict(model, data, type = "response")  # predicted probabilities
   itra_points <- round(probs * 7 - 0.5)
-  itra_points <- ifelse(itra_points < 0, 1, itra_points)
+  itra_points <- ifelse(itra_points < 0, 0, itra_points)
   itra_points <- ifelse(itra_points > 6, 6, itra_points)
   itra_points <- itra_points |> as.character() |> as.factor()
   itra_points
@@ -3738,7 +3817,7 @@ dim(trail4)
 ```
 
 ```{r transform_dataset_dnf}
-elev_mod <- fit_elevation_mod(trail4, trail4_test)
+elev_mod <- fit_elevation_mod(trail4)
 
 trail4 <- transform_dataset(trail4, elev_mod, nations)
 trail4_test <- transform_dataset(trail4_test, elev_mod, nations)
@@ -4079,11 +4158,11 @@ for (m in names(y_hat_dnf_test)) {
 
 The residuals of the negative binomial model:
 
-```{r dnf_eval_poisson5, fig.width=10, fig.height=25}
+```{r dnf_eval_poisson5, fig.width=10, fig.height=25, warning=FALSE}
 ggResidualPlots(negbin_mod, frac = 0.3)
 ```
 
-```{r dnf_eval_poisson55, fig.width=10, fig.height=6}
+```{r dnf_eval_poisson55, fig.width=10, fig.height=6, warning=FALSE}
 gg_qqplot(negbin_mod, frac = 0.3)
 ```
 
