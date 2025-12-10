@@ -75,6 +75,8 @@ Changes results: no (prose only; bundle with Group B before re-rendering).
 
 ### 6. Stale documentation and scratch files
 
+**Status: done.**
+
 Changes results: no (no R render required).
 
 - **`README.md` (`:53-61`):** the *Reproduction check* section still describes the pre-fix 2026-12-09 check against the 2024 HTML (e.g., mentioning `elevation_gain_res` tying `log1p(elevation_gain)`), and the resource table reflects the pre-fix timing/memory. Update it to clearly distinguish the original reproduction check from the current post-fix state.
