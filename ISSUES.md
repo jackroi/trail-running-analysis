@@ -91,9 +91,18 @@ Changes results: yes.
 - **The Poisson and negative binomial models have no exposure offset.** `true_participants` enters as a linear predictor. A count of DNFs should use `offset(log(true_participants))`, or model the proportion with a binomial GLM (DNFs out of participants).
 - **The logistic model looks accurate only because DNFs are rare.** At a 0.5 threshold its 95% accuracy equals the share of finishers, and it predicts only 194 DNFs out of about 65k. Report AUC and calibration, and use the ROC threshold consistently in the text.
 
-### 7. ITRA points: the definition changed over time
+### 7. ITRA points: the definition changed over time ✅ Done
 
 Changes results: yes.
+
+**Fixed** (kept light: the section is a side analysis):
+- A year-by-year table and plot of how often the published km-effort rule matches the points: 46–60% in 2014–2018, 88–91% from 2019. The models now use only the races from 2019 on.
+- The published rule is the baseline. Test accuracy: rule 89%, `multinom_mod5` 86%, `polr1`/`polr2` 84%, `multinom_all` 83%, binomial proxy 64–66%. No model beats the rule.
+- Two ordinal models (`MASS::polr`) are added next to the multinomial models and the binomial proxy, which stays as an instructive attempt. `polr2` on km-effort alone recovers thresholds of 27, 47, 76, 118, 157, 221 (published: 25, 45, 75, 115, 155, 210).
+- `polr` needs explicit starting values, because the rule separates some levels almost perfectly and the default start diverges.
+- The comparison chunk isn't cached: knitr's cache didn't save one of its objects.
+
+Note: `time.Rmd` sets `error = TRUE`, so a failing chunk prints its error in the HTML and the render goes on. No committed render has errors (checked with `grep "^## Error"` on the extracted outputs), but it's worth checking after every render.
 
 - **The scoring changed around 2019.** ITRA publishes that points come from km-effort (distance + elevation gain / 100) with fixed thresholds (0–24, 25–44, 45–74, 75–114, 115–154, 155–209, 210+). On the cleaned data, these thresholds match **81–90%** of races from 2019–2022 but only **35–55%** from 2013–2018. Points were assigned differently before 2019, so a single model across all years mixes two scoring systems. Split by period, or add the year, and use the public formula as the baseline to beat (70% overall vs the multinomial model's 76%).
 - **The models ignore that points are ordered.** Use ordinal regression (`MASS::polr`) instead of the multinomial model plus the binomial-proxy workaround (`:2976` onward), which the text already finds doesn't work well.

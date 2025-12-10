@@ -3094,6 +3094,52 @@ trail3 <- trail3 |>
 dim(trail3)
 ```
 
+ITRA publishes how it assigns the points: it computes the km-effort of the
+race, its distance plus its elevation gain divided by 100, and maps it to
+the points with fixed thresholds (0–24 km-effort is 0 points, then 25–44,
+45–74, 75–114, 115–154, 155–209, and 210 or more is 6 points).
+We can check how often this rule matches the points in the dataset,
+year by year.
+
+```{r itra_points_public_formula, fig.width=10, fig.height=6}
+# ITRA's published rule: points from the km-effort
+itra_formula_points <- function(distance, elevation_gain) {
+  km_effort <- distance + elevation_gain / 100
+  cut(km_effort, breaks = c(-Inf, 25, 45, 75, 115, 155, 210, Inf),
+      right = FALSE, labels = 0:6)
+}
+
+itra_match <- trail3 |>
+  mutate(year = format(date, "%Y"),
+         formula_points = itra_formula_points(distance, elevation_gain),
+         match = as.character(formula_points) == as.character(itra_points)) |>
+  summarise(races = n(), match = mean(match), .by = year) |>
+  arrange(year)
+itra_match
+
+ggplot(itra_match, aes(x = year, y = match)) +
+  geom_col() +
+  scale_y_continuous(labels = scales::percent) +
+  labs(x = "Year", y = "Races matching the published rule",
+       title = "Share of races whose ITRA points match the km-effort rule")
+```
+
+The rule matches most of the races from 2019 on, but much fewer before:
+the points were assigned in a different way before 2019. A single model
+for all the years would mix two scoring systems, so from now on we keep
+only the races from 2019 on, and we use the published rule as the
+baseline to beat.
+
+```{r itra_points_recent}
+trail3 <- trail3 |>
+  filter(date >= as.Date("2019-01-01"))
+
+dim(trail3)
+```
+
+*Note: an earlier version of this analysis used the races of all the
+years.*
+
 As always, we split the dataset into train and test set, to have
 some unseen data to test the model on.
 
@@ -3332,6 +3378,92 @@ the linear model (that predicts the log-odds) has to be very confident
 when it's closer to the linear regime (center) of the logistic function,
 small changes in the linear model are enough to change the predicted
 probability by a lot.
+
+#### Ordinal regression
+
+The ITRA points are ordered, and ordinal regression is the model
+designed for this kind of data. The proportional odds model
+(`MASS::polr`) assumes that a latent continuous "difficulty" is a linear
+function of the predictors, and that the points are obtained by cutting
+it at some thresholds (the cutpoints), estimated together with the
+coefficients. This is exactly the structure of the published rule, where
+the latent variable is the km-effort.
+
+We fit two ordinal models: one with the same predictors as `itra_mod5`,
+and one with only the log of the km-effort.
+
+Since 2019 the published rule separates some levels almost perfectly,
+and the default starting values of `polr` (from a binary logistic
+regression) diverge. So we start the optimization from zero
+coefficients, and cutpoints that match the observed share of each level.
+
+```{r itra_points_polr}
+polr_start <- function(formula, data) {
+  n_coefs <- ncol(model.matrix(formula, data)) - 1  # without intercept
+  cum_props <- cumsum(table(data$itra_points)) / nrow(data)
+  c(rep(0, n_coefs), qlogis(cum_props[-length(cum_props)]))
+}
+
+polr_formula1 <- itra_points ~ log(distance) * log1p(elevation_gain)
+itra_polr1 <- MASS::polr(polr_formula1, data = trail3, Hess = TRUE,
+                         start = polr_start(polr_formula1, trail3))
+summary(itra_polr1)
+
+polr_formula2 <- itra_points ~ log(distance + elevation_gain / 100)
+itra_polr2 <- MASS::polr(polr_formula2, data = trail3, Hess = TRUE,
+                         start = polr_start(polr_formula2, trail3))
+summary(itra_polr2)
+```
+
+With a single predictor, the cutpoints of `itra_polr2` can be translated
+back into km-effort thresholds ($e^{\zeta_k / \beta}$), and compared with
+the published ones (25, 45, 75, 115, 155, 210):
+
+```{r itra_points_polr_thresholds}
+round(exp(itra_polr2$zeta / coef(itra_polr2)), 1)
+```
+
+#### Comparison
+
+Finally, we compare the accuracy of all the models with the published
+rule, on the train and test set.
+
+```{r itra_points_comparison, cache=FALSE}
+itra_predictions <- function(data) {
+  list(
+    published_rule = itra_formula_points(data$distance, data$elevation_gain),
+    multinom_mod5 = predict(itra_mod5, data),
+    multinom_all = predict(itra_mod_all, data),
+    proxy_mod6 = predict_itra_points(itra_mod6, data),
+    proxy_mod8 = predict_itra_points(itra_mod8, data),
+    polr1 = predict(itra_polr1, data, type = "class"),
+    polr2 = predict(itra_polr2, data, type = "class")
+  )
+}
+
+itra_accuracy <- function(data) {
+  sapply(itra_predictions(data),
+         function(pred) mean(as.character(pred) == as.character(data$itra_points)))
+}
+
+itra_acc <- rbind(train = itra_accuracy(trail3), test = itra_accuracy(trail3_test))
+round(t(itra_acc), 3)
+```
+
+The published rule is right for
+`r round(100 * itra_acc["test", "published_rule"])`% of the test races,
+and none of the models beats it: the best one
+(`r names(which.max(itra_acc["test", -1]))`) reaches
+`r round(100 * max(itra_acc["test", -1]))`%.
+The rule cuts a single variable at sharp thresholds, and the models can
+only approximate it from the data. For example, the ordinal model on the
+km-effort recovers thresholds close to the published ones, but slightly
+off, and that costs some accuracy. The binomial proxy is far behind, as
+expected from the discussion above.
+The races where even the published rule fails are likely exceptions, or
+races whose distance or elevation gain changed after the points were
+assigned.
+
 
 
 ## DNF analysis
