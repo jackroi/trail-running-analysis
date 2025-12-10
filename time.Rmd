@@ -10,16 +10,17 @@ output:
     toc_depth: 4
 ---
 
-Data source:
-
-* [Main dataset](https://drive.google.com/file/d/1k0TGbFl3hsLqaaczDWR7dAml_FV9S9Vh/view?usp=sharing)
-* [Nations](https://drive.google.com/file/d/1Lwp5ui7sacyoUlHRJ-mqZmKvw2YUK8ab/view?usp=sharing)
+Data source: race results and race characteristics from
+[ITRA](https://itra.run) (2013–2022), with the weather of the race day
+added from a historical weather API. The dataset isn't distributed with
+this repository (see the README). `dataset-analysis.Rmd` cleans it into
+`data/trail-clean.csv`, the input of this analysis.
 
 
 ## Introduction
 
 The main goal of this analysis is to build a model to predict the finishing time
-of trail running races, basing on their characteristics, such as distance,
+of trail running races, based on their characteristics, such as distance,
 elevation gain, weather conditions, etc., and on the runner
 information, like age, gender, and nationality.
 What are the main factors that influence the finishing time? How much do they
@@ -43,7 +44,10 @@ understand if we can predict the number of DNFs.
 ```{r setup, include=FALSE, cache=FALSE}
 knitr::opts_chunk$set(echo = TRUE, cache = TRUE, cache.lazy = FALSE,
                       autodep = TRUE, error = TRUE, message=FALSE,
-                      warning=FALSE)
+                      warning=FALSE,
+                      # 1x images (about the width of the page): 2x doubles
+                      # the size of the HTML
+                      fig.retina = 1)
 knitr::dep_auto()
 ```
 
@@ -79,6 +83,8 @@ set.seed(123)
 
 To simplify various aspects of the analysis, such as residuals inspection, and
 error computation, we can define some functions to avoid repeating code.
+To keep the document light, the residual and QQ plots draw at most 20,000
+points.
 
 ```{r functions}
 plot_relationships <- function(df, response) {
@@ -154,10 +160,20 @@ plot_relationships <- function(df, response) {
   }
 }
 
-ggResidualPlots <- function(model, frac = 1) {
-  # Extract residuals and fitted values
+# Indices of at most n evenly spaced elements out of n_total. Used to plot
+# fewer points without the random number generator, so that thinning a plot
+# doesn't change the random samples of the following chunks.
+thin_idx <- function(n_total, n = 20000) {
+  unique(round(seq(1, n_total, length.out = min(n, n_total))))
+}
+
+ggResidualPlots <- function(model, frac = 1, max_points = 20000) {
+  # Extract residuals and fitted values. At most max_points rows are
+  # plotted: sample_frac() already shuffles the rows, so the first ones
+  # are a random subset.
   df <- augment(model) |>
-    sample_frac(frac)
+    sample_frac(frac) |>
+    slice_head(n = max_points)
 
   # Identify continuous and discrete predictors
   all_terms <- attr(terms(model), "term.labels")
@@ -198,8 +214,9 @@ ggResidualPlots <- function(model, frac = 1) {
   return(combined_plot)
 }
 
-gg_qqplot <- function(model, frac = 1) {
+gg_qqplot <- function(model, frac = 1, max_points = 20000) {
   df <- augment(model)
+  df <- df[thin_idx(nrow(df), max_points), ]
   ggplot(df, mapping = aes(sample = .std.resid)) +
     stat_qq_band() +
     stat_qq_line() +
@@ -394,16 +411,16 @@ summary(trail_clean)
 
 ## Final data cleaning
 
-First of all since we are intersted in modeling the finishing time for
+First of all since we are interested in modeling the finishing time for
 classic races, that is solo races, disputed in a single stage.
-This dataset contains also team / releay races, where is not clear
+This dataset contains also team / relay races, where is not clear
 how the times are reported, and also contains multi-stage races.
 Finally there are also "last-man-standing" races, where there will be
 just a winner, and the other runners will be eliminated at each lap,
 for example for not being able to finish the lap in a given time.
 These are particularly different from classic races.
 Moreover the dataset doesn't contains this type of information,
-but checking some extreme races I individued some of these particular
+but checking some extreme races I identified some of these particular
 races. We can drop them:
 
 * `2021/71788`, `2021/71789` and `2021/68591` are relays.
@@ -422,7 +439,7 @@ It's better to keep only the variables of interest, so later we will proceed
 to drop some of the variables, depending also on the particular analysis
 that we will be conducting. Here there are some considerations:
 
-* `name`, `subname`, and `url`: not useful for predicion. In principle they
+* `name`, `subname`, and `url`: not useful for prediction. In principle they
   could be used to extract some information from internet, but in case
   it is needed, we can use the `race_id` to recover them.
 * `date`: might be interesting to understand if there is some trend in
@@ -454,7 +471,7 @@ that we will be conducting. Here there are some considerations:
   and would allow the potential users of the model to predict the
   time needed to be in a certain position. However, it is not a
   characteristic of the race, and my goal is to predict the time
-  basing only on the race and runner information.
+  based only on the race and runner information.
 
 Note that `race_id` is kept to be able to recover all the races information,
 and to eventually perform a more in depth analysis later.
@@ -543,7 +560,7 @@ trail |>
        fill = "Missing ranking")
 ```
 
-They doesn't seem to be related to the distance (and neither with the date),
+They don't seem to be related to the distance (and neither with the date),
 and it's a good news, however it's not sufficient to say that they
 are missing at random.
 
@@ -701,7 +718,7 @@ The `elevation_max`, `elevation_min`, `elevation_avg`, `longest_ascent`,
 and `longest_descent` predictors are mostly missing for the same samples,
 and are about `r num_elevation_max_missing`/`r num_rows` missing values.
 The number of missing values is pretty high. The reason is that these
-information where not reported by the race organizers directly, but they
+information were not reported by the race organizers directly, but they
 were provided by another site that required the race organizers to
 upload a gps file of the race.
 
@@ -873,7 +890,7 @@ p1 + p2 + p3
 
 #### Drop missing values
 
-The missing at random hypotesis seems to hold for most of the variables,
+The missing at random hypothesis seems to hold for most of the variables,
 but the inspection could be improved.
 We will proceed to drop the missing values, knowing that we may be
 injecting some bias in the analysis.
@@ -1001,12 +1018,12 @@ take the following decisions:
 
 We can model the relationship between the elevation gain and the distance
 using a simple linear model. Since elevation gain is an
-always positive variable, and it's distribution is skewed to the right,
+always positive variable, and its distribution is skewed to the right,
 we can use the log of the elevation gain as the response variable.
 The following scatterplots show the relationship between the elevation gain
 and the distance, first in the original scale, and then using log
 transformations. The response variable it's perfect for the classic
-log transformation, since it's always positive, and it's distribution
+log transformation, since it's always positive, and its distribution
 is skewed to the right.
 The last plot shows the relationship between the log of the distance and the
 log of the elevation gain is quite linear, so we will proceed to fit a
@@ -1073,7 +1090,7 @@ elev_mod <- fit_elevation_mod(trail1, trail1_test, residual_diagnostic = TRUE)
 ```
 
 The model captures `r round(summary(elev_mod)$r.squared, 2) * 100`% of the
-variability of the log of the elevation gain, and the residuals seems mostly
+variability of the log of the elevation gain, and the residuals seem mostly
 fine (little curvature at the extremes), except for the normality
 assumption, that is not satisfied, as can be seen from the QQ-plot.
 However, it's not a big problem, since we are more interested in
@@ -1194,6 +1211,7 @@ trail1 |>
 # plot relationships of runner characteristics with time
 trail1 |>
   sample_frac(0.05) |>
+  slice_head(n = 10000) |>
   select(age, gender, runner_continent, time) |>
   plot_relationships("time")
 ```
@@ -1204,6 +1222,7 @@ trail1 |>
 # # log(time) ~ log(distance):gender
 trail1 |>
   sample_frac(0.1) |>
+  slice_head(n = 10000) |>
   ggplot(aes(x = log(distance), y = log(time), colour = gender)) +
   geom_point(alpha = 0.5) +
   geom_smooth(method = "lm", formula = y ~ x, se = FALSE) +
@@ -1213,6 +1232,7 @@ trail1 |>
 # # log(time) ~ log(distance):terrain_type
 trail1 |>
   sample_frac(0.1) |>
+  slice_head(n = 10000) |>
   ggplot(aes(x = log(distance), y = log(time), colour = terrain_type)) +
   geom_point(alpha = 0.5) +
   geom_smooth(method = "lm", formula = y ~ x, se = FALSE) +
@@ -1222,6 +1242,7 @@ trail1 |>
 # # log(time) ~ log(distance):weather
 trail1 |>
   sample_frac(0.1) |>
+  slice_head(n = 10000) |>
   ggplot(aes(x = log(distance), y = log(time), colour = weather)) +
   geom_point(alpha = 0.5) +
   geom_smooth(method = "lm", formula = y ~ x, se = FALSE) +
@@ -1231,6 +1252,7 @@ trail1 |>
 # # log(time) ~ log(distance):runner_continent
 trail1 |>
   sample_frac(0.3) |>
+  slice_head(n = 10000) |>
   ggplot(aes(x = log(distance), y = log(time), colour = runner_continent)) +
   geom_point(alpha = 0.1) +
   geom_smooth(method = "lm", formula = y ~ x, se = FALSE) +
@@ -1268,7 +1290,7 @@ either becoming stronger or weaker.
 ### Modeling
 
 We want to model the time to finish the race expressed in hours.
-It's a always positive variable, and it's positively skewed.
+It's an always positive variable, and it's positively skewed.
 
 This suggests to use a log transformation, that takes care of both
 these issues.
@@ -1276,7 +1298,7 @@ these issues.
 #### Formula
 
 We start by defining the null and full formulas for the models,
-so that we can define them once and use for many the models.
+so that we can define them once and use them for many models.
 The null formula includes only the intercept, while the full formula
 includes all the interesting predictors, some transformation of the predictors,
 and some interactions. Note that the full formula was defined in an iterative
@@ -1348,8 +1370,8 @@ of course the most important predictor for the time.
 
 Next we can inspect the residuals of the model.
 There is a clear quadratic pattern in the residuals, that is not random.
-And also the heteroschedasticity assumption seems not to be satisfied,
-in fact the variability of the residuals seems to decrease with the
+And also the heteroscedasticity assumption seems not to be satisfied,
+in fact the variability of the residuals seem to decrease with the
 predicted value.
 
 ```{r baseline_model_res_plot, fig.width=10, fig.height=6}
@@ -1370,7 +1392,7 @@ cfs <- coef(base_mod)
 cfs
 ```
 
-The intrepretation of the intercept coefficient is that the expected
+The interpretation of the intercept coefficient is that the expected
 value for the time when the distance is 1km is
 $e^{`r round(cfs[1], 2)`} = `r round(exp(cfs[1]), 2)`$ hours
 (`r round(exp(cfs[1]), 2) * 60` minutes).
@@ -1386,7 +1408,7 @@ Approximately this means that the expected value for the time
 increases by `r round(cfs[2], 2)`% for every one 1% increase in the
 distance in km.
 
-To improve this model, to try to improve the residuals, and its predicion
+To improve this model, to try to improve the residuals, and its prediction
 quality, we can try to add some predictors. For this purpose,
 we can try an automated model selection procedure, that will try to
 find the best predictors to include in the model, also considering
@@ -1450,7 +1472,7 @@ summary(step_mod)
 We need to perform the inspection of the residuals for validating
 the model assumptions.
 
-There is no sign of eteroschedasticity, and also there is no sign of
+There is no sign of heteroscedasticity, and also there is no sign of
 unexplained patterns in the residuals.
 
 ```{r stepwise_step_plot, fig.width=12, fig.height=20}
@@ -1464,7 +1486,7 @@ as can be seen from the QQ-plot, that shows clearly some heavy tails.
 gg_qqplot(step_mod)
 ```
 
-This means we can't trust the hypotesis tests performed by the model,
+This means we can't trust the hypothesis tests performed by the model,
 and we can't trust the confidence intervals of the coefficients.
 There are two more reasons, that are even more important:
 
@@ -1493,7 +1515,7 @@ vif(step_mod)
 ```
 
 Here it is the Cook's distance plot, that shows the influence of each
-observation on the model, and the evenutal list of influential observations.
+observation on the model, and the possible list of influential observations.
 
 ```{r stepwise_step_cook, fig.width=10, fig.height=6}
 influenceIndexPlot(step_mod, "cook")
@@ -1604,7 +1626,7 @@ The penalty act as a regularization term, that penalizes the model
 for having large coefficients, and it's useful to reduce the variance
 of the model, and to avoid overfitting.
 It works by shrinking the coefficients of the predictors towards a common value,
-generally zero, that is the value of the coefficients under the null hypotesis.
+generally zero, that is the value of the coefficients under the null hypothesis.
 By doing this, it induce a bias in the model, but it might be a good tradeoff
 if the variance is reduced enough.
 
@@ -1692,7 +1714,7 @@ cv_lasso <- cv.glmnet(time_formula_full, data = trail1, alpha = 1,
 
 Here it is the plot of the cross validation error as a function of
 the regularization parameter $\lambda$.
-The intrepretation is the same as before, and the optimal value of
+The interpretation is the same as before, and the optimal value of
 $\lambda$ is chosen as the one that minimizes the cross validation error
 plus one standard error.
 Differently from before, the top axis shows the number of predictors
@@ -1817,8 +1839,8 @@ Some considerations:
   where the data is sparse: likely overfitting.
 
 We can inspect the residuals to validate the assumptions of the model.
-The residuals seems to be pretty random, and there is no clear pattern
-to be modeled, nor there is any sign of heteroschedasticity.
+The residuals seem to be pretty random, and there is no clear pattern
+to be modeled, nor there is any sign of heteroscedasticity.
 However, the residuals are still far from being normally distributed,
 as can be seen from the QQ-plot, that shows clearly some heavy tails.
 
@@ -1835,7 +1857,7 @@ MAPE comparable with the other models (but also some very large errors),
 as we will see in the model comparison section.
 Moreover, differently from the other models, the stepwise model
 is in principle able to provide us with a confidence interval for the
-coefficients, and to perform hypotesis tests on them. But, as we will see
+coefficients, and to perform hypothesis tests on them. But, as we will see
 in this section, they are not valid.
 
 The problem is that the residuals of the stepwise model are far from being
@@ -1871,7 +1893,7 @@ First of all, we can try to think what could be the reasons why
 a race differ from another in such a way of biasing the times
 higher or lower than the expected value.
 (On a side note: the models developed in this analysis could be used
-to grade the inerherently difficulty of a race, by comparing the
+to grade the inherent difficulty of a race, by comparing the
 predicted times with the actual observed times.)
 Some factors, that comes to my mind, that could influence the finishing times
 all in the same direction, and that are not included in the model, are:
@@ -1929,7 +1951,7 @@ augment(step_mod) |>
   acf(main = "ACF of residuals")
 ```
 
-A very poweful visualization to see the residual correlation is the
+A very powerful visualization to see the residual correlation is the
 following plot, were the residuals of some races are plotted
 together, grouped by race.
 If the residuals were uncorrelated, we would expect to see a random
@@ -1987,7 +2009,7 @@ In fact we can expect that often runners with a top rank
 are overestimated by the model, while runners with a low rank
 are underestimated by the model.
 The reason why I decided to not include the `rank` variable is that
-I wanted to predict the time of the runners, only basing on the
+I wanted to predict the time of the runners, only based on the
 race characteristics, and runner characteristics.
 Note that later we will analyse the winner times, and we will see
 if the residuals improves, considering that the rank is equal
@@ -2337,7 +2359,7 @@ round(t, 4)
 The test errors, as we know are more subject to the randomness of the
 sampling procedure, and thus they can display some really high values
 for some models, under unlucky circumstances. However, the models
-perfrom decently well.
+perform decently well.
 
 ```{r test_errors}
 # test errors
@@ -2432,7 +2454,8 @@ the fact.
 #### True and predicted time
 
 We can plot the true time vs the predicted time for each model,
-to see how well the model is able to predict the time.
+to see how well the model is able to predict the time (on 20,000 runners
+of the test set, to keep the plots light).
 We will do it on the test set, to see how well the model is able
 to generalize to unseen data. Moreover, we will plot both the time
 in the original and logarithmic scale.
@@ -2445,14 +2468,15 @@ the time.
 
 ```{r plot_pred_base, fig.width=10, fig.height=6}
 y <- trail1_test$time
+i <- thin_idx(length(y))
 
-p1 <- ggplot(mapping = aes(x = y, y = y_hat_base_test)) +
+p1 <- ggplot(mapping = aes(x = y[i], y = y_hat_base_test[i])) +
   geom_point() +
   geom_abline(intercept = 0, slope = 1, color = "red") +
   labs(x = "True time", y = "Predicted time",
        title = "Predicted vs true time")
 
-p2 <- ggplot(mapping = aes(x = log(y), y = log(y_hat_base_test))) +
+p2 <- ggplot(mapping = aes(x = log(y[i]), y = log(y_hat_base_test[i]))) +
   geom_point() +
   geom_abline(intercept = 0, slope = 1, color = "red") +
   labs(x = "True log(time)", y = "Predicted log(time)",
@@ -2464,13 +2488,13 @@ p1 + p2
 ##### Stepwise
 
 ```{r plot_pred_step, fig.width=10, fig.height=6}
-p1 <- ggplot(mapping = aes(x = y, y = y_hat_step_test)) +
+p1 <- ggplot(mapping = aes(x = y[i], y = y_hat_step_test[i])) +
   geom_point() +
   geom_abline(intercept = 0, slope = 1, color = "red") +
   labs(x = "True time", y = "Predicted time",
        title = "Predicted vs true time")
 
-p2 <- ggplot(mapping = aes(x = log(y), y = log(y_hat_step_test))) +
+p2 <- ggplot(mapping = aes(x = log(y[i]), y = log(y_hat_step_test[i]))) +
   geom_point() +
   geom_abline(intercept = 0, slope = 1, color = "red") +
   labs(x = "True log(time)", y = "Predicted log(time)",
@@ -2482,13 +2506,13 @@ p1 + p2
 ##### Ridge
 
 ```{r plot_pred_ridge, fig.width=10, fig.height=6}
-p1 <- ggplot(mapping = aes(x = y, y = y_hat_ridge_test)) +
+p1 <- ggplot(mapping = aes(x = y[i], y = y_hat_ridge_test[i])) +
   geom_point() +
   geom_abline(intercept = 0, slope = 1, color = "red") +
   labs(x = "True time", y = "Predicted time",
        title = "Predicted vs true time")
 
-p2 <- ggplot(mapping = aes(x = log(y), y = log(y_hat_ridge_test))) +
+p2 <- ggplot(mapping = aes(x = log(y[i]), y = log(y_hat_ridge_test[i]))) +
   geom_point() +
   geom_abline(intercept = 0, slope = 1, color = "red") +
   labs(x = "True log(time)", y = "Predicted log(time)",
@@ -2500,13 +2524,13 @@ p1 + p2
 ##### Lasso
 
 ```{r plot_pred_lasso, fig.width=10, fig.height=6}
-p1 <- ggplot(mapping = aes(x = y, y = y_hat_lasso_test)) +
+p1 <- ggplot(mapping = aes(x = y[i], y = y_hat_lasso_test[i])) +
   geom_point() +
   geom_abline(intercept = 0, slope = 1, color = "red") +
   labs(x = "True time", y = "Predicted time",
        title = "Predicted vs true time")
 
-p2 <- ggplot(mapping = aes(x = log(y), y = log(y_hat_lasso_test))) +
+p2 <- ggplot(mapping = aes(x = log(y[i]), y = log(y_hat_lasso_test[i]))) +
   geom_point() +
   geom_abline(intercept = 0, slope = 1, color = "red") +
   labs(x = "True log(time)", y = "Predicted log(time)",
@@ -2521,13 +2545,13 @@ This model is really unstable for data points that are far away
 from the training data distribution.
 
 ```{r plot_pred_gam, fig.width=10, fig.height=6}
-p1 <- ggplot(mapping = aes(x = y, y = y_hat_gam_test)) +
+p1 <- ggplot(mapping = aes(x = y[i], y = y_hat_gam_test[i])) +
   geom_point() +
   geom_abline(intercept = 0, slope = 1, color = "red") +
   labs(x = "True time", y = "Predicted time",
        title = "Predicted vs true time")
 
-p2 <- ggplot(mapping = aes(x = log(y), y = log(y_hat_gam_test))) +
+p2 <- ggplot(mapping = aes(x = log(y[i]), y = log(y_hat_gam_test[i]))) +
   geom_point() +
   geom_abline(intercept = 0, slope = 1, color = "red") +
   labs(x = "True log(time)", y = "Predicted log(time)",
@@ -2623,7 +2647,7 @@ In this section we will focus our attention to the winner time.
 
 #### Drop missing values
 
-The missing at random hypotesis was already tested in the previous section,
+The missing at random hypothesis was already tested in the previous section,
 so we can drop the missing values, knowing that we might induce some bias.
 
 ```{r drop_na_winner}
@@ -2754,8 +2778,8 @@ But the intercept is better for the winner.
 
 Next we can inspect the residuals of the model.
 There is a clear quadratic pattern in the residuals, that is not random.
-And also the heteroschedasticity assumption seems not to be satisfied,
-in fact the variability of the residuals seems to decrease with the
+And also the heteroscedasticity assumption seems not to be satisfied,
+in fact the variability of the residuals seem to decrease with the
 predicted value.
 
 ```{r baseline_model_res_plot_winner, fig.width=10, fig.height=6}
@@ -2812,7 +2836,7 @@ summary(step_mod_w)
 We need to perform the inspection of the residuals for validating
 the model assumptions.
 
-There is only small evidence of eteroschedasticity, and also there is no sign of
+There is only small evidence of heteroscedasticity, and also there is no sign of
 unexplained patterns in the residuals.
 
 ```{r stepwise_step_plot_winner, fig.width=12, fig.height=20}
@@ -3030,7 +3054,7 @@ dataset, to drop the missing values and to add some useful predictors.
 As we will see in the next section, the ITRA points are highly correlated
 with the time, so seems reasonable to assume that the previous missing at random
 analysis (performed in the time analysis section) still provides some good
-insights that the missing at random hypotesis holds for the predictors.
+insights that the missing at random hypothesis holds for the predictors.
 It makes sense, though, to check if the missing at random assumption
 holds also for the actual `itra_points` variable. Knowing that, being it
 the response variable, we can't do anything other than dropping the missing
@@ -3067,7 +3091,7 @@ trail |>
        fill = "Missing values")
 ```
 
-They doesn't seem to be related to the distance, and it's a good news.
+They don't seem to be related to the distance, and it's a good news.
 
 However it seems that the missing values are more frequent in the last years.
 
@@ -3128,9 +3152,9 @@ That's less than the log of the distance alone explains on the same data
 group the races into only seven levels, so they lose part of the
 information of the distance and the elevation gain.
 
-Also, the residuals looks quite good, with no evident pattern, and constant
+Also, the residuals look quite good, with no evident pattern, and constant
 variance.
-However, we can see that the they are not normally distributed,
+However, we can see that they are not normally distributed,
 in fact the QQ-plot shows they have a heavier tail than the normal distribution.
 
 ```{r itra_points_analysis3, fig.width=10, fig.height=6}
@@ -3411,7 +3435,7 @@ ITRA points are an ordinal categorical variable.
 It could also be a reasonable assumption that the difference between
 two consecutive values is the "same". So it would make sense to use
 a model that takes into account this information.
-There are model appositely designed for this kind of data, but a simple
+There are models specifically designed for this kind of data, but a simple
 approach we could try is to fit a binary logistic regression model
 and use the predicted probabilities as a proxy for the ITRA points.
 
@@ -3565,7 +3589,7 @@ There are several reasons why a runner gets classified as DNF:
 * Unable to finish the race within the time limit.
 * Disqualified for not following the rules (eg. not passing
   through a checkpoint).
-* Dropped off the race for other reasons (eg. partecipated to the race
+* Dropped off the race for other reasons (eg. participated in the race
   for training purposes with the idea of stopping early).
 
 ### Data preprocessing

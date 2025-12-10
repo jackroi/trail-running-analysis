@@ -144,12 +144,18 @@ The rendered output changed after parts of the text were written, and the 2026 r
 
 **Fixed:** `time.Rmd` ends with a "Conclusion" section: what was modelled, the main results (with inline values: the share explained by the distance, the MAPE gain, the race share of the variance, the gender and continent associations, the winner, ITRA and DNF results), the limitations (observational data, no measure of runner ability, approximate inference, data quality, sampling) and the next steps (drop non-classic races, cluster-robust SEs and more mixed models, a runner-level measure). Two hidden chunks keep the error tables of the time and winner sections (`time_test_errors`, `winner_test_errors`), since `t` is reused.
 
-### 11. Repository and readability
+### 11. Repository and readability ✅ Done
 
 - **The data links are dead.** The Google Drive links at `time.Rmd:15-16` return 404. Remove them, or point to wherever the data will be available.
 - **Old drafts.** `time-simple.Rmd` and `time-winner.Rmd` are drafts: delete them, or move them to an archive folder.
 - **The HTML is 27 MB.** `time.html` embeds hundreds of full-size plots, some with millions of points (e.g. the ITRA residual plots on 2.9M rows). Sample the points in plots and reduce the figure count.
 - **Typos.** For example "heteroschedasticity", "hypotesis", "intrepretation", "caputres", "partecipated", "individued".
+
+**Fixed:**
+- Data links: replaced with a short data-source note (ITRA results with the race-day weather, not distributed with the repository, see the README).
+- Old drafts: `time-simple.Rmd` and `time-winner.Rmd` deleted (they stay in the git history); `AGENTS.md` updated.
+- HTML size: `time.html` goes from 25.5 MB to 10.8 MB. The plots draw at most 10,000–20,000 points: `ggResidualPlots` keeps the first rows after its existing `sample_frac()`, `gg_qqplot` and the predicted-vs-true plots keep evenly spaced rows (`thin_idx()`), and the EDA scatterplots keep the first 10,000 rows of their samples. None of this uses the random number generator, so every number is unchanged (the text outputs are identical to the previous render). Thinning alone saved little, since the size comes mostly from the resolution: the images are now 1× (`fig.retina = 1`, 960 px wide, about the width of the page) instead of 2×. The figure count is unchanged.
+- Typos: the listed ones and others found by scanning the vocabulary of the prose (heteroscedasticity, hypothesis, perform, powerful, prediction, inherent, relay, interested, "residuals seem", "its distribution", ...). Only the prose was changed, not the code.
 
 ## Known limitations (not planned)
 
