@@ -37,7 +37,7 @@ to understand how it is computed, and how good it is in predicting the
 time.
 
 Finally, we will focus our attention on the runners without a time,
-that are classified as DNF, that is they either were unable do finish
+that are classified as DNF, that is they either were unable to finish
 (before the time limit), or they were disqualified. We will try to
 understand if we can predict the number of DNFs.
 
@@ -419,7 +419,7 @@ Finally there are also "last-man-standing" races, where there will be
 just a winner, and the other runners will be eliminated at each lap,
 for example for not being able to finish the lap in a given time.
 These are particularly different from classic races.
-Moreover the dataset doesn't contains this type of information,
+Moreover the dataset doesn't contain this type of information,
 but checking some extreme races I identified some of these particular
 races. We can drop them:
 
@@ -447,7 +447,7 @@ that we will be conducting. Here there are some considerations:
   time using characteristic of the race, or of the runner.
 * `start_time`: we can expect that it is not useful to predict the final time.
 * `time_limit`: as we have seen in the initial analysis, it is quite noisy.
-  Potentially id can help predict the final time, but I prefer not to use it,
+  Potentially it can help predict the final time, but I prefer not to use it,
   also because the models that we will fit could also be used to find a
   reasonable time limit.
 * `aid_stations`: also this variable is quite noisy, and it is not clear
@@ -560,8 +560,8 @@ trail |>
        fill = "Missing ranking")
 ```
 
-They don't seem to be related to the distance (and neither with the date),
-and it's a good news, however it's not sufficient to say that they
+They don't seem to be related to the distance (nor to the date),
+which is good news, but it's not sufficient to say that they
 are missing at random.
 
 #### Distance
@@ -990,7 +990,7 @@ take the following decisions:
   with 4 levels: `road`, `path`, `track`, `mixed`, to indicate which
   is the most common terrain type of the race. This last step should be
   particularly good considering that the `terrain_type_*` predictors
-  where initially quite noisy, and in the previous section of the
+  were initially quite noisy, and in the previous section of the
   analysis we have performed a correction of the incorrect values,
   by making sure that the values of the `terrain_type_*` predictors
   sum to 1. The new categorical predictor should help cover the noise
@@ -1017,14 +1017,15 @@ take the following decisions:
 #### Elevation gain residuals
 
 We can model the relationship between the elevation gain and the distance
-using a simple linear model. Since elevation gain is an
-always positive variable, and its distribution is skewed to the right,
+using a simple linear model. Since elevation gain is a
+non-negative variable, and its distribution is skewed to the right,
 we can use the log of the elevation gain as the response variable.
 The following scatterplots show the relationship between the elevation gain
 and the distance, first in the original scale, and then using log
-transformations. The response variable it's perfect for the classic
-log transformation, since it's always positive, and its distribution
-is skewed to the right.
+transformations. The response variable is well suited to a log
+transformation, since it's non-negative and its distribution is skewed
+to the right. Since flat races have zero elevation gain, we use
+$\log(1 + x)$ (`log1p()`) instead of the plain logarithm.
 The last plot shows the relationship between the log of the distance and the
 log of the elevation gain is quite linear, so we will proceed to fit a
 linear model using the log of the two variables.
@@ -1265,7 +1266,7 @@ trail1 |>
   distance explains the log of the time, we can see that the relationship
   is almost linear.
 * In a similar way, the elevation gain is also an important predictor,
-  as expect, seeing the high correlation with the distance. There is a
+  as expected, seeing the high correlation with the distance. There is a
   lot of overlapping between these two variables, and it's exactly one of
   the reasons to add the `elevation_gain_res` predictor.
 * The interaction of `gender` with `log(distance)` looks interesting:
@@ -1370,8 +1371,8 @@ of course the most important predictor for the time.
 
 Next we can inspect the residuals of the model.
 There is a clear quadratic pattern in the residuals, that is not random.
-And also the heteroscedasticity assumption seems not to be satisfied,
-in fact the variability of the residuals seem to decrease with the
+And also the homoscedasticity assumption seems not to be satisfied,
+in fact the variability of the residuals seems to decrease with the
 predicted value.
 
 ```{r baseline_model_res_plot, fig.width=10, fig.height=6}
@@ -1622,12 +1623,12 @@ smaller differences between the continents (see the
 The next model we can try is a ridge regression, that is a linear model
 that minimizes the sum of the squared errors, plus a penalty term
 that is proportional to the sum of the squared coefficients (L2 penalty).
-The penalty act as a regularization term, that penalizes the model
+The penalty acts as a regularization term, that penalizes the model
 for having large coefficients, and it's useful to reduce the variance
 of the model, and to avoid overfitting.
 It works by shrinking the coefficients of the predictors towards a common value,
 generally zero, that is the value of the coefficients under the null hypothesis.
-By doing this, it induce a bias in the model, but it might be a good tradeoff
+By doing this, it induces a bias in the model, but it might be a good tradeoff
 if the variance is reduced enough.
 
 Here we fit a ridge regression using cross validation to select the
@@ -1657,9 +1658,9 @@ plot(cv_ridge)
 ```
 
 Here, instead, it's the plot of the coefficients of the model as a function
-of the regularization parameter $\lambda$. The vertical line indicate
-the values of $\lambda$ that minimize the cross validation error plus
-one standard error.
+of the regularization parameter $\lambda$. The vertical line indicates
+the chosen value of $\lambda$ (`lambda.1se`), the largest one whose
+cross validation error is within one standard error of the minimum.
 
 The path plot helps to understand which are the predictors that are
 more important for the model.
@@ -1678,11 +1679,16 @@ say how strong the regularization is, since it depends on the scale of
 the data. The ridge regression keeps all the predictors, and shrinks
 their coefficients.
 
-The estimated coefficients of the model are the following
-(remember that the predictors are scaled in such a way that
-they will have standard deviation equal to 1, but keep the same mean,
-before fitting the model, so the coefficients are not directly comparable
-with the coefficients of the previous models):
+The estimated coefficients of the model are the following.
+`glmnet` standardizes the predictors internally while fitting, so that
+the penalty treats them equally, but it returns the coefficients on the
+original scale, so the coefficients of the numerical predictors can be
+read as in the previous models (apart from the shrinkage).
+The categorical predictors are different: `glmnetUtils` keeps a dummy
+variable for every level of each factor (e.g. both `genderM` and
+`genderF`, and all six continents), instead of dropping a reference
+level as `lm` does, so their coefficients are not directly comparable
+with the ones of the previous models:
 
 ```{r ridge_coef}
 coef(cv_ridge, s = "lambda.1se")
@@ -1748,11 +1754,16 @@ scales. The lasso sets to zero
 confirming what seen in the previous models.
 
 The estimated coefficients of the model are listed in the following table,
-together with the coefficients of the ridge regression
-(remember that the predictors are scaled in such a way that
-they will have standard deviation equal to 1, but keep the same mean,
-before fitting the model, so the coefficients are not directly comparable
-with the coefficients of the previous models, such as `step_mod`):
+together with the coefficients of the ridge regression.
+As for the ridge regression, the coefficients are on the original scale
+of the predictors, so the numerical ones can be compared with the
+coefficients of the previous models, such as `step_mod`
+(e.g. `log(distance)` has coefficient
+`r round(coef(cv_lasso, s = "lambda.1se")["log(distance)", 1], 2)` in the
+lasso and `r round(coef(step_mod)[["log(distance)"]], 2)` in `step_mod`).
+The categorical ones can't be compared one to one, since `glmnetUtils`
+keeps a dummy variable for every level of each factor, while `lm` drops
+the reference level:
 
 ```{r lasso_coef}
 cfs <- cbind(coef(cv_ridge, s = "lambda.1se"), coef(cv_lasso, s = "lambda.1se"))
@@ -1762,7 +1773,7 @@ cfs
 
 By watching the lasso coefficients, we can see that the lasso regression
 differ from the stepwise regression selected model.
-The shared coefficients are the for the most in accordance.
+The shared coefficients are for the most part in accordance.
 
 Here there are the stepwise regression coefficients for comparison:
 
@@ -1863,11 +1874,11 @@ in this section, they are not valid.
 The problem is that the residuals of the stepwise model are far from being
 normally distributed. And this seems not to be a problem of the particular
 chosen model, but it seems to be a problem of the data itself.
-One of the reason I say this is that I tried to fit many other models,
+One of the reasons I say this is that I tried to fit many other models,
 with different predictors, and the residuals were always far from being
 normally distributed.
 
-Another important assumptions of the linear regression model is
+Another important assumption of the linear regression model is
 that the residuals should be independent. In particular, there should not
 be any correlation between the residuals. This concept of correlation between
 the residuals is often a problem when the data is actually a time series.
@@ -1952,7 +1963,7 @@ augment(step_mod) |>
 ```
 
 A very powerful visualization to see the residual correlation is the
-following plot, were the residuals of some races are plotted
+following plot, where the residuals of some races are plotted
 together, grouped by race.
 If the residuals were uncorrelated, we would expect to see a random
 zig-zag pattern around zero, with no clear pattern. Instead we see
@@ -2239,6 +2250,16 @@ runners of the same race were in both the training and the validation
 folds, and the cross validation errors were optimistic. The same holds
 for the choice of $\lambda$ in ridge and lasso.*
 
+The cross validation doesn't treat all the models in the same way.
+Ridge and lasso choose $\lambda$ again inside each fold, so the whole
+procedure is validated. The stepwise model (and `mixed_step`, which
+uses its formula) instead refits in each fold the formula that `step()`
+selected on the whole training data, without running the selection
+again. So its cross validation errors are slightly optimistic compared
+with a nested cross validation of the selection procedure. The same
+holds, to a smaller degree, for the GAM and `mixed_short`, whose
+formulas were chosen by looking at the same training data.
+
 ```{r cv_errors}
 # cross validation errors
 
@@ -2412,9 +2433,9 @@ its number of runners as much as `lm` does, so a few large races weigh
 less on the polynomial terms. The short mixed model is less accurate,
 but it's the easiest to interpret.
 
-The stepwise model has less predictors, and it's more interpretable.
+The stepwise model has fewer predictors, and it's more interpretable.
 The errors are often quite good, but it has some really bad errors,
-sometimes, that makes think it suffer a bit of overfitting.
+sometimes, which suggests that it suffers a bit from overfitting.
 This shows in the cross validation: its MAPE is in line with the other
 models, but its MSE is huge, so a few predictions are extremely wrong.
 The model includes `I(distance^3)` and `I(elevation_gain^2)`, that
@@ -2577,7 +2598,7 @@ trail1_test |>
 
 This is an extremely long race, actually the longest race in Germany.
 One of the reasons why it gets mispredicted is that it is out of distribution,
-in a region of the space were very few races are present.
+in a region of the space where very few races are present.
 
 ### Example usage
 
@@ -2778,8 +2799,8 @@ But the intercept is better for the winner.
 
 Next we can inspect the residuals of the model.
 There is a clear quadratic pattern in the residuals, that is not random.
-And also the heteroscedasticity assumption seems not to be satisfied,
-in fact the variability of the residuals seem to decrease with the
+And also the homoscedasticity assumption seems not to be satisfied,
+in fact the variability of the residuals seems to decrease with the
 predicted value.
 
 ```{r baseline_model_res_plot_winner, fig.width=10, fig.height=6}
@@ -2934,7 +2955,10 @@ t <- build_error_table(base = err_base,
 round(t, 4)
 ```
 
-The cross validation errors:
+The cross validation errors. As for the average runner, the stepwise
+model refits in each fold the formula selected on the whole training
+data, so its errors are slightly optimistic, while the lasso chooses
+$\lambda$ again inside each fold:
 
 ```{r cv_errors_winner}
 # cross validation errors
@@ -3091,7 +3115,7 @@ trail |>
        fill = "Missing values")
 ```
 
-They don't seem to be related to the distance, and it's a good news.
+They don't seem to be related to the distance, which is good news.
 
 However it seems that the missing values are more frequent in the last years.
 
@@ -4142,6 +4166,10 @@ points, and at the runners who don't finish.
 * Drop the races that are not classic trail races, flagged by the race
   effects of the mixed model, and refit the models.
 * Compute cluster-robust (by race) standard errors for the `lm` models,
-  and fit mixed models also for the winners and the DNFs.
+  and fit a mixed-effects logistic model (`glmer` with a `(1 | race_id)`
+  random intercept) for the runner-level DNFs. The same isn't possible
+  for the winners, since there is one winner per race: it would need to
+  group the editions of the same race across the years, which are
+  different `race_id`s in the dataset.
 * Add a measure of the level of the runner (e.g. the ITRA performance
   index), if it can be collected.

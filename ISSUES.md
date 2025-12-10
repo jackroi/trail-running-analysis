@@ -25,6 +25,8 @@ Fix items 2–5 together before a single re-render of `time.Rmd`.
 
 ### 2. Wrong explanation of `glmnet` coefficient scaling
 
+**Status: done.**
+
 Changes results: no (prose only).
 
 - `time.Rmd:1681-1685` (Ridge) and `:1750-1755` (Lasso) state that the printed `coef()` values cannot be compared with `step_mod` because the predictors were scaled to standard deviation 1.
@@ -33,12 +35,16 @@ Changes results: no (prose only).
 
 ### 3. Contradiction in Conclusion → Next steps
 
+**Status: done.**
+
 Changes results: no (prose only).
 
 - `time.Rmd:4144-4145` suggests *"fit mixed models also for the winners and the DNFs."*
 - A `(1 | race_id)` mixed-effects model isn't possible for the winner dataset because there is only one winner per race — as `time.Rmd:2864-2865` explicitly notes earlier. Restrict this to the runner-level DNF logistic model (or clarify that a mixed model for winners would require grouping recurring race *editions* across years, not `race_id`).
 
 ### 4. Inverted statistical terminology and minor methodological caveats
+
+**Status: done.**
 
 Changes results: no (prose only).
 
@@ -49,6 +55,8 @@ Changes results: no (prose only).
 ## C. Remaining typos & prose polish
 
 ### 5. Remaining typos and phrasing slips in `time.Rmd`
+
+**Status: done.**
 
 Changes results: no (prose only; bundle with Group B before re-rendering).
 
