@@ -3427,15 +3427,21 @@ AIC(itra_mod1, itra_mod2, itra_mod3, itra_mod4, itra_mod5)
 BIC(itra_mod1, itra_mod2, itra_mod3, itra_mod4, itra_mod5)
 ```
 
-All the previous models have all the predictors clearly significant,
-as confirmed by the Wald ratios (all abundantly above 2 in absolute value).
-However, the Wald ratios of the intercepts of `itra_mod3` and `itra_mod5`
-(thousands or more, with about `r scales::comma(nrow(trail3))` races) are
-not plausible. The standard errors of `multinom` come from a numerically
-estimated Hessian, which seems badly conditioned for these models
-(elevation gain in meters next to the distance, or the interaction), so
-their exact values shouldn't be trusted: we compare the models with AIC,
-BIC and accuracy instead.
+The Wald ratios of these models are all well above 2 in absolute value,
+which would normally point to clearly significant predictors, but here
+they can't be trusted. In `itra_mod3` and `itra_mod5` the intercept Wald
+ratios reach the thousands (or even millions), which isn't plausible
+with about `r scales::comma(nrow(trail3))` races. To compute standard
+errors, `multinom` numerically inverts the Hessian of the log-likelihood,
+and that matrix becomes badly conditioned for two reasons: the published
+km-effort rule separates the point levels almost perfectly (flattening
+the likelihood in some directions), and the predictors either differ
+greatly in scale (elevation gain in meters next to distance in km) or
+are strongly correlated (the log terms and their interaction). Inverting
+such a Hessian can make estimated variances collapse toward zero,
+inflating the Wald ratios. The fitted probabilities, AIC, BIC, and
+accuracies are still valid, so we compare the models with AIC, BIC, and
+accuracy instead.
 
 The AIC and BIC values give clear preference to the model `itra_mod5`,
 which contains the interaction between the logarithm of the distance
@@ -4159,10 +4165,13 @@ for (m in names(y_hat_dnf_test)) {
 The residuals of the negative binomial model:
 
 ```{r dnf_eval_poisson5, fig.width=10, fig.height=25, warning=FALSE}
+# warning=FALSE: broom::augment() warns once per session that negbin models
+# fall back to the glm tidier (set on both chunks in case the first is cached)
 ggResidualPlots(negbin_mod, frac = 0.3)
 ```
 
 ```{r dnf_eval_poisson55, fig.width=10, fig.height=6, warning=FALSE}
+# warning=FALSE: see comment in dnf_eval_poisson5 above
 gg_qqplot(negbin_mod, frac = 0.3)
 ```
 
