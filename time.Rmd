@@ -2367,6 +2367,11 @@ t <- build_error_table(base = err_base,
 round(t, 4)
 ```
 
+```{r save_time_test_errors, include=FALSE}
+# kept for the conclusion, since t is reused by the next sections
+time_test_errors <- t
+```
+
 At the end the best models from the prediction point of view are the
 lasso regression and the GAM. The lasso has the lowest MSE and RMSE,
 while the GAM has the lowest MAPE, but the differences between the two
@@ -2987,6 +2992,11 @@ t <- build_error_table(base = err_base,
                        step = err_step,
                        lasso = err_lasso)
 round(t, 4)
+```
+
+```{r save_winner_test_errors, include=FALSE}
+# kept for the conclusion
+winner_test_errors <- t
 ```
 
 The stepwise and lasso models are clearly better than the baseline
@@ -4028,3 +4038,86 @@ ggResidualPlots(negbin_mod, frac = 0.3)
 ```{r dnf_eval_poisson55, fig.width=10, fig.height=6}
 gg_qqplot(negbin_mod, frac = 0.3)
 ```
+
+## Conclusion
+
+We modelled the finishing time of about 5.7 million results of trail
+running races from 2013 to 2022, using the characteristics of the race
+(distance, elevation, terrain, weather) and of the runner (age, gender,
+continent). Then we looked at the time of the winners, at the ITRA
+points, and at the runners who don't finish.
+
+### Main results
+
+* **The distance does most of the work.** `log(distance)` alone explains
+  `r round(100 * summary(base_mod)$r.squared)`% of the variance of the
+  log of the time. The other predictors reduce the typical test error
+  (MAPE) from `r round(100 * time_test_errors["mape", "base"], 1)`% to
+  `r round(100 * min(time_test_errors["mape", ]), 1)`%. The lasso, the
+  GAM, and the mixed model with the stepwise predictors are the best
+  models, with very similar errors. The stepwise model fitted with `lm`
+  has a similar MAPE, but its polynomial terms make some very large
+  errors on races unlike the training ones.
+* **The race explains a large part of the error.** Of the variance that the
+  predictors don't explain,
+  `r round(100 * var_split["step", "race_share"])`% is shared by the
+  runners of the same race: conditions, course, and data quality that
+  the dataset doesn't describe. Taking it into account, the standard
+  errors of the mixed model are a median
+  `r round(median(se_table$se_ratio), 1)` times those of `lm`, so `lm`
+  overstates the precision of the estimates, especially for the race
+  characteristics.
+* **Runner characteristics.** With the same race characteristics, women's
+  times are about `r round(step_effects["genderF", "20 km"])`% longer
+  than men's at 20 km and
+  `r round(step_effects["genderF", "100 km"])`% at 100 km, and the
+  runners from outside Europe have longer times, with the largest gap for
+  Asian runners. These are associations: they mostly reflect who enters
+  which races, not the ability of the groups.
+* **Winners are easier to predict.** The test MAPE of the winner time
+  goes from `r round(100 * winner_test_errors["mape", "base"], 1)`% for
+  the baseline to `r round(100 * min(winner_test_errors["mape", ]), 1)`%,
+  lower than for the average runner, since the winners are a more
+  homogeneous group.
+* **ITRA points.** Since 2019 they follow the published km-effort rule,
+  which matches `r round(100 * itra_acc["test", "published_rule"])`% of
+  the test races. The best model learned from the data reaches
+  `r round(100 * max(itra_acc["test", -1]))`%, and the ordinal model
+  recovers thresholds close to the published ones. Before 2019 the points
+  were assigned in a different way.
+* **DNFs are hard to predict.** The logistic model ranks the runners by
+  risk with a test AUC of `r round(auc(roc_test), 2)`, but it can't tell
+  who will drop out. The number of DNFs per race is strongly
+  overdispersed: the best count models reduce the test MAE from
+  `r round(dnf_baseline_errors["mae"], 1)` (participants times the
+  average DNF share) to `r round(min(dnf_test_errors["mae", ]), 1)` DNFs
+  per race.
+
+### Limitations
+
+* **Observational data.** The effects of the runner characteristics are
+  confounded by the choice of the races, and the race characteristics by
+  everything that comes with them (e.g. longer races attract more
+  experienced runners).
+* **The ability of the runner is missing.** The dataset has no measure
+  of the level of each runner, which is likely the largest source of the
+  remaining error.
+* **Inference is approximate.** The residuals are heavy-tailed and the
+  predictors were selected on the same data, so the p-values and the
+  confidence intervals, also of the mixed model, are only indicative.
+* **Data quality.** The weather was looked up by city name, and some
+  cities were geocoded to the wrong place. Some races are not classic
+  trail races (backyard ultras, vertical kilometers, walking events), as
+  the race effects of the mixed model show. The rows with missing values
+  were dropped, assuming they are missing at random.
+* **Samples.** For memory and time reasons, the models are fitted on a
+  fraction of the training data.
+
+### Next steps
+
+* Drop the races that are not classic trail races, flagged by the race
+  effects of the mixed model, and refit the models.
+* Compute cluster-robust (by race) standard errors for the `lm` models,
+  and fit mixed models also for the winners and the DNFs.
+* Add a measure of the level of the runner (e.g. the ITRA performance
+  index), if it can be collected.

@@ -138,9 +138,11 @@ The rendered output changed after parts of the text were written, and the 2026 r
 
 ## D. Presentation
 
-### 10. No conclusion
+### 10. No conclusion ✅ Done
 
 `time.Rmd` ends after the DNF residual plots. Add a short summary: what was modelled, the main results, the limitations, and the next steps.
+
+**Fixed:** `time.Rmd` ends with a "Conclusion" section: what was modelled, the main results (with inline values: the share explained by the distance, the MAPE gain, the race share of the variance, the gender and continent associations, the winner, ITRA and DNF results), the limitations (observational data, no measure of runner ability, approximate inference, data quality, sampling) and the next steps (drop non-classic races, cluster-robust SEs and more mixed models, a runner-level measure). Two hidden chunks keep the error tables of the time and winner sections (`time_test_errors`, `winner_test_errors`), since `t` is reused.
 
 ### 11. Repository and readability
 
