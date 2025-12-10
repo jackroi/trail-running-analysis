@@ -100,7 +100,6 @@ Changes results: yes.
 - The published rule is the baseline. Test accuracy: rule 89%, `multinom_mod5` 86%, `polr1`/`polr2` 84%, `multinom_all` 83%, binomial proxy 64–66%. No model beats the rule.
 - Two ordinal models (`MASS::polr`) are added next to the multinomial models and the binomial proxy, which stays as an instructive attempt. `polr2` on km-effort alone recovers thresholds of 27, 47, 76, 118, 157, 221 (published: 25, 45, 75, 115, 155, 210).
 - `polr` needs explicit starting values, because the rule separates some levels almost perfectly and the default start diverges.
-- The comparison chunk isn't cached: knitr's cache didn't save one of its objects.
 
 Note: `time.Rmd` sets `error = TRUE`, so a failing chunk prints its error in the HTML and the render goes on. No committed render has errors (checked with `grep "^## Error"` on the extracted outputs), but it's worth checking after every render.
 
@@ -109,7 +108,7 @@ Note: `time.Rmd` sets `error = TRUE`, so a failing chunk prints its error in the
 
 ## C. Prose (after re-rendering)
 
-### 8. The text doesn't match the output
+### 8. The text doesn't match the output ✅ Done
 
 The rendered output changed after parts of the text were written, and the 2026 render changed some numbers again (winner errors, stepwise labels). Go through every interpretive paragraph and every inline number. Known mismatches:
 - **Stepwise interpretation** (`:1494-1515`): it describes terrain and gender interactions that aren't in the selected model, and says Asian runners are fastest, but the Asia coefficient is +0.32 (slower).
@@ -120,9 +119,22 @@ The rendered output changed after parts of the text were written, and the 2026 r
 - **GAM considerations** (`:1712-1723`): check against the new smooth plots.
 - **Headline**: state the honest gain. `log(distance)` alone explains 86% of the variance (test MAPE 23.5%); the best model reaches about 17.8%.
 
-### 9. Causal-sounding claims
+**Fixed:** checked every interpretive paragraph against the fresh render, and replaced hard-coded numbers with inline R wherever the text quotes a result.
+- Stepwise: the interpretation is now built from a table of effects (`step_effects`, in % at 20, 50 and 100 km) for gender, continent and terrain, plus inline values for age and temperature. Asian runners are slower, not faster. The weather predictors enter late, with small BIC gains.
+- VIF (main and winner): explains that the huge GVIFs come from the polynomial and interaction terms (structural multicollinearity), so they don't affect the predictions, but the single coefficients can't be read in isolation.
+- Lasso and ridge λ: printed with `signif()`. The text no longer compares the two λ (the L1 and L2 penalties have different scales), and says how many coefficients the lasso sets to zero.
+- Negative binomial: the θ text was already fixed in issue 6.
+- Winner: the "Possible problem" paragraph is replaced by an inline comparison of the test MAPEs. The coefficients, VIF, CI and lasso sparsity texts use the new output.
+- GAM considerations rewritten against the new smooth plots, with a caveat on the p-values.
+- Model comparison: ridge errors are "slightly higher", not "similar". The stepwise model has a comparable MAPE but some very large errors (huge CV MSE). The bad cluster of points is where the models perform *badly*.
+- Headline: the MAPE paragraph states that `log(distance)` alone explains 86% of the variance, and the best models reduce the typical error from about 23% to 18%.
+- ITRA: the 81% explained by the points is compared with log(distance) on the same data (86%).
+
+### 9. Causal-sounding claims ✅ Done
 
 "Runners from Africa/Asia are faster" and "females are faster at very long distances" (`:1240-1244`, `:1496-1501`) mostly reflect who enters which races (selection), not runner ability. Phrase them as associations and name the selection effect.
+
+**Fixed:** the gender and continent statements (EDA and stepwise) are phrased as associations, and both sections say they mostly reflect who enters which races: the runners of a continent mostly run the races of their own region, and the women who enter the longest races are likely a more selected group than the men. The stepwise section adds that the mixed-effects model, which compares runners within the same race, finds smaller continent differences (e.g. Asia 0.41 vs 0.66 on the log scale).
 
 ## D. Presentation
 

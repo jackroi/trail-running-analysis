@@ -1246,11 +1246,19 @@ trail1 |>
   as expect, seeing the high correlation with the distance. There is a
   lot of overlapping between these two variables, and it's exactly one of
   the reasons to add the `elevation_gain_res` predictor.
-* The interaction of `gender` with `log(distance)` looks interesting,
-  evidencing that females are slower at shorter distances, but faster
-  at really long distances, with respect to males.
+* The interaction of `gender` with `log(distance)` looks interesting:
+  women are slower than men at short distances, and the gap shrinks as
+  the distance grows. The two lines cross only around 250 km, where there
+  are few races, and the crossing disappears once the other predictors
+  are in the model (see the stepwise model below).
 * The interaction of `runner_continent` with `log(distance)` shows that
-  runners originating from Africa and Asia are faster for every distance.
+  Asian runners have longer times at every distance, while the other
+  continents are close to Europe.
+
+These are associations, and they mostly reflect who enters which races.
+For example, the women who enter the longest races are likely a more
+selected group than the men, and the runners of each continent mostly
+run different races.
 
 Of course, these considerations are based on directly looking at the plots
 between the target and a single predictor (or two for interactions) at a time.
@@ -1418,11 +1426,11 @@ Some considerations:
   `gender`. This is in accordance to what we have seen in the
   data visualization section, where these predictors seemed to be
   the most important ones.
-* The algorithm has excluded most of the predictors related to the
-  weather, except for the temperature related ones.
-* The decrease of the BIC caused by the addition or deletion of a
-  predictor by the stepwise algorithm is highly significant,
-  up to the last step, as can be seen in the next code chunk.
+* The weather predictors enter late, and improve the BIC much less than
+  the temperature ones.
+* The decrease of the BIC is huge for the first predictors, and then it
+  quickly becomes small: the last steps improve the BIC by only a few
+  points, as can be seen in the next code chunk.
 * The model selected is pretty complex, and it's not easy to interpret
   some of the coefficients.
 
@@ -1472,8 +1480,13 @@ So we use the stepwise model for prediction, and we leave the inference
 to the [mixed-effects model](#mixed-effects-model) below, that accounts
 for the correlation within each race.
 
-Multicollinearity seems not to be a problem, since the VIF of the
-predictors is not too high.
+The (generalized) VIFs are high for the polynomial terms of the
+distance, and for the predictors that appear in an interaction with
+`log(distance)` (`runner_continent`, `gender`, `terrain_type`). This is
+structural multicollinearity: these terms are built from the same
+variables, so they are correlated by construction. It makes the single
+coefficients unstable and hard to interpret, but it doesn't hurt the
+predictions.
 
 ```{r stepwise_step_vif, fig.width=10, fig.height=6}
 vif(step_mod)
@@ -1524,31 +1537,63 @@ and `gender`, with the `log(distance)` predictor. Meaning that the
 effect of increasing the (log) distance on the (log) time is different
 for different levels of these predictors.
 
-The interesting inferences that we can make from the model are the following:
+Since the categorical predictors interact with `log(distance)`, their
+effect depends on the distance. The following table shows their effect on
+the time, in percent with respect to the reference level (male, European,
+mixed terrain), at 20, 50, and 100 km:
 
-* Runners from different continents have different expected times
-  for short races, and also they have different changes in the expected
-  time when the distance increases. In particular, runners from Asia
-  are the fastest, on average, both for short races, and then also
-  as the distance becomes longer.
-* Females are slower than males for shorter distances, but as the distance
-  increase they increase their time slower than males.
-* Running on paths and tracks is slower than running on roads for short
-  distances. The strange thing is that when the distance grows, running
-  on paths and tracks is associated with a slower increase of the time
-  with respect to running on mixed or road terrains.
-* The age influence negatively the time, in particular for each one unit
-  increase in the age, the time increase by a multiplicative factor of
-  $e^{`r round(cfs["age"], 2)`} = `r round(exp(cfs["age"]), 2)`$.
-* The temperature influence negatively the time, in particular for each
-  one unit increase in the temperature, the time increase by a multiplicative
-  factor of $e^{`r round(cfs["temperature_max"], 2)`} =
-  `r round(exp(cfs["temperature_max"]), 2)`$.
-  At the same time the model shows that races with a larger temperature
-  delta (max - min) are associated with a faster time.
+```{r stepwise_step_effects}
+effect_at <- function(level, distances = c(20, 50, 100)) {
+  interaction <- cfs[paste0("log(distance):", level)]
+  if (is.na(interaction)) interaction <- 0
+  b <- cfs[level] + interaction * log(distances)
+  setNames(100 * (exp(b) - 1), paste0(distances, " km"))
+}
+
+step_effects <- t(sapply(c("genderF",
+                           paste0("runner_continent",
+                                  c("Africa", "Asia", "North America",
+                                    "Oceania", "South America")),
+                           paste0("terrain_type", c("path", "road", "track"))),
+                         effect_at))
+round(step_effects, 1)
+```
+
+The main associations in the model are the following:
+
+* Women's times are `r round(step_effects["genderF", "20 km"])`% longer
+  than men's at 20 km, and the gap shrinks with the distance
+  (`r round(step_effects["genderF", "100 km"])`% at 100 km).
+* Compared with European runners, the runners from the other continents
+  have longer times, and also for them the gap shrinks with the distance.
+  The largest gap is for Asian runners
+  (`r round(step_effects["runner_continentAsia", "20 km"])`% at 20 km,
+  `r round(step_effects["runner_continentAsia", "100 km"])`% at 100 km).
+* Road races are faster than races on mixed terrain at short distances
+  (`r round(step_effects["terrain_typeroad", "20 km"])`% at 20 km), but the
+  difference fades with the distance
+  (`r round(step_effects["terrain_typeroad", "100 km"])`% at 100 km).
+  Paths and tracks are close to mixed terrain.
+* Each year of age is associated with a
+  `r round(100 * (exp(cfs["age"]) - 1), 2)`% longer time, about
+  `r round(100 * (exp(10 * cfs["age"]) - 1), 1)`% per decade.
+* Each degree of maximum temperature is associated with a
+  `r round(100 * (exp(cfs["temperature_max"]) - 1), 2)`% longer time,
+  while a larger temperature range (max - min) is associated with a
+  shorter time.
 * Both `distance` and `elevation_gain` have a positive effect on the
   time, but it's not easy to isolate and interpret the combined effect
   of the predictors that are transformations of these two variables.
+
+These are associations, not causal effects, and they mostly reflect who
+enters which races. For example, the runners of a continent in this
+dataset are not a random sample of the runners of that continent: they
+often run the races of their own region, that may be harder or easier
+than their characteristics say. In the same way, the women who enter
+ultra trail races may be a more selected group than the men. The
+mixed-effects model, that compares runners in the same race, finds
+smaller differences between the continents (see the
+[mixed-effects model](#mixed-effects-model) section).
 
 #### Ridge
 
@@ -1606,10 +1651,10 @@ gg_pathplot(cv_ridge, max_overlaps = 10)
 ```
 
 As shown by the previous plots, the optimal value of $\lambda$ is
-`r round(cv_ridge$lambda.1se, 2)`. It is particularly small,
-so the regularization is not very strong, and the coefficients
-are almost the same as the ones that a classic linear regression
-would have estimated.
+`r signif(cv_ridge$lambda.1se, 2)`. The value of $\lambda$ alone doesn't
+say how strong the regularization is, since it depends on the scale of
+the data. The ridge regression keeps all the predictors, and shrinks
+their coefficients.
 
 The estimated coefficients of the model are the following
 (remember that the predictors are scaled in such a way that
@@ -1673,9 +1718,11 @@ gg_pathplot(cv_lasso)
 ```
 
 As shown by the previous plots, the optimal value of $\lambda$ is
-`r round(cv_lasso$lambda.1se, 2)`. It is definitely bigger than the one
-of the ridge regression. It is able to set to zero
-`r sum(coef(cv_lasso, s = "lambda.1se") == 0)` coefficients. Not so many,
+`r signif(cv_lasso$lambda.1se, 2)`. It's not comparable with the one of
+the ridge regression, since the L1 and L2 penalties have different
+scales. The lasso sets to zero
+`r sum(coef(cv_lasso, s = "lambda.1se") == 0)` of the
+`r nrow(coef(cv_lasso, s = "lambda.1se")) - 1` coefficients. Not so many,
 confirming what seen in the previous models.
 
 The estimated coefficients of the model are listed in the following table,
@@ -1743,7 +1790,10 @@ summary(gam_mod)
 The summary of the model shows that the model explains
 `r round(summary(gam_mod)$dev.expl, 2) * 100`% of the deviance of the
 log of the time.
-The smooth terms are all deemed significant.
+The smooth terms are all deemed significant, but with
+`r scales::comma(nrow(trail1))` rows (and correlated residuals) almost any
+wiggle is significant, so this says little. Most smooths use nearly all
+their degrees of freedom (an edf close to 9).
 
 ```{r splines_plot1, fig.width=10, fig.height=8}
 plot(gam_mod, scale = 0, pages = 3, shade = TRUE)
@@ -1751,17 +1801,20 @@ plot(gam_mod, scale = 0, pages = 3, shade = TRUE)
 
 Some considerations:
 
-* It caputres the logarithmic relationship between the distance and the log of
-  the time.
-* It shows an interesting increase when the elevation gain is larger
-  then expected.
-* The elevation gain seems to have a strange effect.
-* The elevation max increase significantly the time when it's larger
-  really large, where the oxygen is much lower.
-* Lower and higher temperatures increase the time.
-* The rain pattern is likely an overfit of the data, since it seems strange.
-* The age increase the log of the time almost linearly.
-
+* The time grows steeply with the distance up to about 100 km, like the
+  logarithm. Beyond 200 km there are few races, and the curve follows
+  them up and down: it's likely overfitting.
+* More climbing than usual for the distance (`elevation_gain_res` above
+  zero) increases the time. The sharp drop at the far right is driven by
+  a few races, likely with wrong data or unusual formats.
+* A maximum elevation above about 4000 m increases the time, where the
+  air is thinner, but the band is wide.
+* The time grows with the temperature up to about 30 °C. Very cold races
+  are associated with shorter times, with a wide uncertainty.
+* The time grows with the age, slowly until about 40 and faster after.
+  The drop after 80 is based on very few runners.
+* The rain, wind, and longest ascent curves are mostly flat, with wiggles
+  where the data is sparse: likely overfitting.
 
 We can inspect the residuals to validate the assumptions of the model.
 The residuals seems to be pretty random, and there is no clear pattern
@@ -1777,9 +1830,9 @@ gam.check(gam_mod)
 
 The most interpretable, yet useful, model that we fitted is the stepwise model,
 since it has the lowest number of predictors, it is able to explain
-a big part of the variability of the log of the time and it obtains comparable
-if not better results than the other models, as we will see in the
-model comparison section.
+a big part of the variability of the log of the time and it obtains a
+MAPE comparable with the other models (but also some very large errors),
+as we will see in the model comparison section.
 Moreover, differently from the other models, the stepwise model
 is in principle able to provide us with a confidence interval for the
 coefficients, and to perform hypotesis tests on them. But, as we will see
@@ -1842,23 +1895,25 @@ are actually correlated.
 
 First of all we can show the summary of the residuals grouped
 by same race. We can take the absolute value of the average
-residual to emphasize the magnitude of the bias. One would expect
-to see an average of zero, if the residuals were uncorrelated,
-instead 50% of the average residuals of a given race are above
-$0.11$ (that is a difference between log scale times, so not that small,
-in fact it equates to about a 12% increase in the time with respect
-to the average).
+residual to emphasize the magnitude of the bias.
 
 ```{r correlated_resid_summary}
-augment(step_mod) |>
+race_resid <- augment(step_mod) |>
   mutate(rank = as.integer(trail1$rank),
          date = trail1$date,
          race_id = trail1$race_id) |>
   summarise(avg_resid = abs(mean(.resid, na.rm = TRUE)),
-            .by = race_id) |>
-  select(avg_resid) |>
-  summary()
+            .by = race_id)
+summary(race_resid$avg_resid)
 ```
+
+One would expect to see an average of zero, if the residuals were
+uncorrelated, instead half of the races have an average residual above
+`r round(median(race_resid$avg_resid), 2)` in absolute value (that is a
+difference between log scale times, so not that small: it means that the
+times of the race are about
+`r round(100 * (exp(median(race_resid$avg_resid)) - 1))`% higher or lower
+than predicted).
 
 Next we can compute the autocorrelation function (ACF) of the residuals,
 by sorting them by `date`, `race_id`, and `rank`.
@@ -2315,12 +2370,12 @@ round(t, 4)
 At the end the best models from the prediction point of view are the
 lasso regression and the GAM. The lasso has the lowest MSE and RMSE,
 while the GAM has the lowest MAPE, but the differences between the two
-are small. The lasso is likely able to reduce the variance of the model
-enough, to avoid overfitting, and to generalize well to unseen data.
-All thanks to its regularization.
+are small, and the mixed model with the stepwise predictors is almost as
+good. The regularization keeps the variance of the lasso low, so it
+generalizes well to unseen data.
 
-The ridge has also similar errors, but it has a much higher number of
-predictors, and thus it's less interpretable.
+The ridge has slightly higher errors, and it keeps all the predictors,
+so it's also less interpretable.
 
 The mixed model with the stepwise predictors (`mixed_step`) is close to
 the lasso, and it's much more robust than the same predictors fitted with
@@ -2351,11 +2406,23 @@ about 2.7×10⁸. The cross validation now fits the same spline model as
 
 Overall, is useful to take a look to the MAPE error, that takes into
 account the relative error, and not only the absolute error.
-The best models obtain a MAPE of about 17%, meaning for example
-an error of 10 minutes on a 1 hour run, an error of 51 minutes
-for a 5 hour run, and an error of 4 hours for a 24 hour run.
-That's honestly not bad, considering that the model is trained
-on a dataset of really different races.
+The best model obtains a test MAPE of
+`r round(100 * min(t["mape", ]), 1)`%, meaning for example an error of
+about `r round(60 * min(t["mape", ]))` minutes on a 1 hour run,
+`r round(5 * 60 * min(t["mape", ]))` minutes on a 5 hour run, and
+`r round(24 * min(t["mape", ]), 1)` hours on a 24 hour run.
+
+To put it in perspective, the baseline model, with only
+`log(distance)`, already explains
+`r round(100 * summary(base_mod)$r.squared)`% of the variance of the log
+of the time, with a test MAPE of `r round(100 * t["mape", "base"], 1)`%.
+So the distance alone does most of the work: the other characteristics
+of the race and of the runner reduce the typical error from about
+`r round(100 * t["mape", "base"])`% to about
+`r round(100 * min(t["mape", ]))`%. The rest is mostly the ability of
+each runner, that the dataset doesn't describe, and the conditions of
+each race, that the race effects of the mixed model capture only after
+the fact.
 
 #### True and predicted time
 
@@ -2467,7 +2534,7 @@ p1 + p2
 ##### Cluster of far away points
 
 It's interesting to try to understand the reason why the models
-tend to perform well for a certain cluster of points.
+tend to perform badly for a certain cluster of points.
 
 We can try to isolate them, and see if we can find some common
 characteristics.
@@ -2710,8 +2777,13 @@ step_mod_w <- step(lm(time_formula_null),
                  k = log(nrow(trail2)))
 ```
 
-The coefficient with respect to the average runner model are really similar
-and that's honestly quite unexpected.
+The winner model is simpler than the one of the average runner: it has
+`r length(coef(step_mod_w))` coefficients instead of
+`r length(coef(step_mod))`, and no interactions with `log(distance)`.
+But its main coefficients are close to the ones of the average runner:
+for example, the coefficient of `log(distance)` is
+`r round(coef(step_mod_w)["log(distance)"], 2)` for the winners and
+`r round(coef(step_mod)["log(distance)"], 2)` for all the runners.
 
 ```{r compare_coef_step_winner}
 compareCoefs(step_mod_w, step_mod, pvals = TRUE)
@@ -2749,17 +2821,21 @@ as can be seen from the QQ-plot, that shows clearly some heavy tails.
 gg_qqplot(step_mod_w)
 ```
 
-Multicollinearity seems not to be a problem, since the VIF of the
-predictors is not too high.
+As for the average runner, the VIFs are high only for the terms built
+from the same variables (the polynomial terms of the distance, and the
+distance and elevation gain with their transformations): it's structural
+multicollinearity, that makes the single coefficients hard to interpret,
+but doesn't hurt the predictions.
 
 ```{r stepwise_step_vif_winner, fig.width=10, fig.height=6}
 vif(step_mod_w)
 ```
 
 We can take a look again to the coefficients of the model, with their
-confidence intervals. Remember that since the assumption of normality
-of the residuals is not satisfied, we can't trust the confidence intervals
-(and the hypotesis tests) of the coefficients.
+confidence intervals. Here there is one winner per race, so the residuals
+are not clustered by race as for the average runner. But the residuals
+are heavy-tailed, and the predictors were selected with the same data,
+so the confidence intervals are still too narrow.
 
 ```{r stepwise_step_coef_winner}
 cfs <- coef(step_mod_w)
@@ -2792,7 +2868,11 @@ of the regularization parameter $\lambda$.
 gg_pathplot(cv_lasso_w)
 ```
 
-This time lasso picked a much sparser model.
+This time the lasso sets to zero
+`r sum(coef(cv_lasso_w, s = "lambda.1se") == 0)` of the
+`r nrow(coef(cv_lasso_w, s = "lambda.1se")) - 1` coefficients, against
+`r sum(coef(cv_lasso, s = "lambda.1se") == 0)` for the average runner: a
+sparser model, since with one row per race there is much less data.
 
 The estimated coefficients of the model are listed in the following table.
 
@@ -2909,16 +2989,13 @@ t <- build_error_table(base = err_base,
 round(t, 4)
 ```
 
-Also the error committed by the models are pretty similar.
-
-#### Possible problem
-
-Possible reason for not seeing much difference between the 2 models is
-that for memory and computing reasons we had to work on a fraction of the
-data, and thus the models might not have been able to capture the true
-relationship between the predictors and the response variable.
-Moreover, the correlation between the residuals might have played
-a significant role in the analysis.
+The stepwise and lasso models are clearly better than the baseline
+(test MAPE of `r round(100 * t["mape", "step"], 1)`% and
+`r round(100 * t["mape", "lasso"], 1)`%, against
+`r round(100 * t["mape", "base"], 1)`%), and similar to each other.
+The winner times are also easier to predict than the times of the
+average runner, likely because the winners are a more homogeneous group:
+the strongest runner of each race, rather than a mix of all levels.
 
 ---
 
@@ -3036,6 +3113,10 @@ summary(time_mod)
 As we can see, the ITRA points is a rather good predictor of the time,
 in fact it explains `r round(summary(time_mod)$r.squared, 2) * 100`% of
 the variance.
+That's less than the log of the distance alone explains on the same data
+(`r round(summary(lm(log(time) ~ log(distance), data = trail3))$r.squared, 2) * 100`%): the points
+group the races into only seven levels, so they lose part of the
+information of the distance and the elevation gain.
 
 Also, the residuals looks quite good, with no evident pattern, and constant
 variance.
@@ -3428,7 +3509,7 @@ round(exp(itra_polr2$zeta / coef(itra_polr2)), 1)
 Finally, we compare the accuracy of all the models with the published
 rule, on the train and test set.
 
-```{r itra_points_comparison, cache=FALSE}
+```{r itra_points_comparison}
 itra_predictions <- function(data) {
   list(
     published_rule = itra_formula_points(data$distance, data$elevation_gain),
