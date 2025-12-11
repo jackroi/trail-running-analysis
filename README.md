@@ -1,6 +1,14 @@
 # trail-running-analysis
 Statistical analysis of (ultra) trail running
 
+## Notebooks
+
+- `dataset-analysis.Rmd`: exploration and cleaning of the raw data.
+- `time.Rmd`: the main analysis, models of the finishing time of the runners and of the winners.
+- `itra-points.Rmd` and `dnf.Rmd`: two side analyses, done mostly for fun and to experiment with other models: reverse engineering the ITRA points, and predicting the runners who don't finish (DNF).
+
+The last three share the libraries, helper functions, data loading and final cleaning in `common.R`, which each notebook reads with `knitr::read_chunk()`.
+
 ## Reproducing
 
 Data (not tracked by git) goes in `data/`:
@@ -8,7 +16,7 @@ Data (not tracked by git) goes in `data/`:
 - `data/dataset.csv`: raw ITRA dataset (input of `dataset-analysis.Rmd`)
 - `data/nations.csv`: nationality code to continent lookup
 
-`dataset-analysis.Rmd` cleans the raw data into `data/trail-clean.csv`, the input of `time.Rmd`.
+`dataset-analysis.Rmd` cleans the raw data into `data/trail-clean.csv`, the input of the other notebooks.
 
 The R environment (R 4.3.2 + packages pinned in `renv.lock`) runs in Docker:
 
@@ -23,7 +31,13 @@ scripts/run.sh runs/full data da "dataset-analysis.R out"
 
 # 2. main analysis
 scripts/run.sh runs/full data time "time.R out"
+
+# 3. side analyses (independent of each other and of step 2)
+scripts/run.sh runs/full data itra "itra-points.R out"
+scripts/run.sh runs/full data dnf "dnf.R out"
 ```
+
+Don't run the renders of steps 2 and 3 at the same time: together they can exceed the memory of the machine.
 
 Rendered HTML goes to `runs/full/out/`, and logs and memory timelines go to `runs/full/<label>.{log,mem}`. Each run uses a 24 GB memory cap, so running out of memory kills the container instead of freezing the machine.
 
@@ -41,16 +55,18 @@ For quick tests, `scripts/subset.py` writes a subset of whole races (e.g. `0.05`
 
 ### Resources
 
-Measured on a machine with 6 cores and 31 GB RAM. The subsets of `time.Rmd` take whole races from `data/trail-clean.csv`. The subset timings come from the original reproduction (2026-12-09), before the fixes in `ISSUES.md` added the mixed-effects and ordinal models; the full runs are current.
+Measured on a machine with 6 cores and 31 GB RAM. The subsets of `time.Rmd` take whole races from `data/trail-clean.csv`. The subset timings come from the original reproduction (2026-12-09), before the fixes in `ISSUES.md` added the mixed-effects and ordinal models, and when `time.Rmd` still included the ITRA points and DNF sections; the full runs are current.
 
 | Notebook | Data | Time | Peak memory |
 |---|---|---|---|
 | `dataset-analysis.Rmd` | full | 14.5 min | 11.4 GB |
 | `time.Rmd` | 5% of races | 3 min | 1.5 GB |
 | `time.Rmd` | 20% of races | 8 min | 3.6 GB |
-| `time.Rmd` | full | 24 min | 15.2 GB |
+| `time.Rmd` | full | 19.5 min | 13.2 GB |
+| `itra-points.Rmd` | full | 4 min | 7.5 GB |
+| `dnf.Rmd` | full | 5.5 min | 9.4 GB |
 
-Peak memory of the full `time.Rmd` render varies by a few GB between runs (14–21 GB seen), so the 24 GB cap leaves little margin.
+Peak memory of the full `time.Rmd` render varies by a few GB between runs (13–21 GB seen), so the 24 GB cap leaves little margin.
 
 ### Reproduction check (original analysis)
 
@@ -64,4 +80,4 @@ Before any fix, the committed HTML files were re-rendered from scratch on 2026-1
 
 ### Current state
 
-The analysis has since been changed on purpose, so the committed HTML files no longer match the 2024 originals. The fixes (bugs, data leakage, collinearity of `elevation_gain_res`, race-level cross-validation folds, mixed-effects models, the DNF methodology, the ITRA scoring change, prose) are listed in the git history, one commit per issue, and `ISSUES.md` tracks the remaining ones. Changes that alter results are also noted in the text of the notebooks. The committed `dataset-analysis.html` and `time.html` are rendered from the committed code, from scratch, as described above.
+The analysis has since been changed on purpose, so the committed HTML files no longer match the 2024 originals. The fixes (bugs, data leakage, collinearity of `elevation_gain_res`, race-level cross-validation folds, mixed-effects models, the DNF methodology, the ITRA scoring change, prose) are listed in the git history, one commit per issue, and `ISSUES.md` tracks the remaining ones. Changes that alter results are also noted in the text of the notebooks. The ITRA points and DNF sections, originally at the end of `time.Rmd`, are now separate notebooks, with the same results. The committed HTML files are rendered from the committed code, from scratch, as described above.

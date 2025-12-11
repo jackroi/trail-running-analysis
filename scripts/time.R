@@ -1,4 +1,4 @@
-# Render time.Rmd (needs data/trail-clean.csv and data/nations.csv).
+# Render time.Rmd (needs common.R, data/trail-clean.csv and data/nations.csv).
 #
 # Usage: Rscript time.R [output_dir]
 args <- commandArgs(trailingOnly = TRUE)

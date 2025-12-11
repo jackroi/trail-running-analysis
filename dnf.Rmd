@@ -1,0 +1,578 @@
+---
+title: "Trail running analysis: DNFs"
+author: "Giacomo Rosin"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    theme: cosmo
+    toc: true
+    number_sections: false
+    toc_depth: 4
+---
+
+Data source: race results and race characteristics from
+[ITRA](https://itra.run) (2013–2022), with the weather of the race day
+added from a historical weather API. The dataset isn't distributed with
+this repository (see the README). `dataset-analysis.Rmd` cleans it into
+`data/trail-clean.csv`, the input of this analysis.
+
+*This is a side analysis, done mostly for fun and to experiment with
+models for binary outcomes and counts (logistic, Poisson, negative
+binomial).
+It is less polished than the main analysis, the model of the finishing
+time ([time.html](time.html)), and it is kept short.*
+
+## Introduction
+
+```{r setup, include=FALSE, cache=FALSE}
+knitr::opts_chunk$set(echo = TRUE, cache = TRUE, cache.lazy = FALSE,
+                      autodep = TRUE, error = TRUE, message=FALSE,
+                      # warnings are shown; the chunks with known harmless
+                      # warnings turn them off one by one
+                      warning=TRUE,
+                      # 1x images (about the width of the page): 2x doubles
+                      # the size of the HTML
+                      fig.retina = 1)
+knitr::dep_auto()
+# shared code: libraries, functions, data loading and cleaning (the empty
+# chunks below with the same labels run it)
+knitr::read_chunk("common.R")
+```
+
+We look at the runners without a time, classified as DNF (did not
+finish), and try to predict which runners don't finish, and how many
+runners don't finish each race.
+
+There are several reasons why a runner gets classified as DNF:
+
+* Unable to finish the race (eg. injury, or insufficient training)
+* Unable to finish the race within the time limit.
+* Disqualified for not following the rules (eg. not passing
+  through a checkpoint).
+* Dropped off the race for other reasons (eg. participated in the race
+  for training purposes with the idea of stopping early).
+
+## Setup
+
+The libraries, the helper functions, the loading of the data, and the
+final cleaning (dropping relays, multi-stage and "last-man-standing"
+races) are the same as in the time analysis, and so are the functions
+that fit the model of the elevation gain on the distance and transform
+the dataset (see the predictor engineering section of the time
+analysis). Their code is in `common.R`, and it isn't shown here.
+
+```{r libs, echo=FALSE, results='hide', message=FALSE, warning=FALSE, cache=FALSE}
+```
+
+```{r seed, include=FALSE}
+set.seed(123)
+```
+
+```{r functions, echo=FALSE}
+```
+
+```{r load_data, echo=FALSE, cache.lazy = FALSE}
+```
+
+```{r drop_exotic_races, echo=FALSE}
+```
+
+```{r fit_elevation_mod, echo=FALSE}
+```
+
+```{r transform_dataset_function, echo=FALSE}
+```
+
+## Data preprocessing
+
+As in the time analysis, we perform a preprocessing of the dataset, to
+drop the missing values and to add some useful predictors.
+
+```{r dnf_analysis}
+# select useful columns and drop NAs
+trail4 <- trail |>
+  select(race_id, distance, elevation_gain, elevation_loss, terrain_type_paths,
+         terrain_type_tracks, terrain_type_roads, elevation_max, elevation_min,
+         elevation_avg, longest_ascent, longest_descent, date,
+         weather_code, temperature_max, temperature_min, temperature_mean,
+         rain_sum, wind_speed_max, age, gender, nationality, rank) |>
+  group_by(race_id) |>
+  mutate(finishers_count = sum(rank != "DNF", na.rm = TRUE),
+         dnf_count = sum(rank == "DNF", na.rm = TRUE)) |>
+  mutate(true_participants = finishers_count + dnf_count) |>
+  mutate(dnf = rank == "DNF") |>
+  ungroup() |>
+  # distinct(race_id, .keep_all = TRUE) |>
+  filter(true_participants > 0) |>
+  mutate(dnf_prop = dnf_count / true_participants) |>
+  na.omit()
+```
+
+The following summary and plots show that in the vast majority of the
+cases there are no, or very few, DNFs.
+But, in general the number of DNFs seems related to both distance and
+elevation gain, as could be expected.
+Note that the points of the scatterplots have been jittered to make it
+easier to see the distribution.
+
+```{r dnf_analysis2, fig.width=10, fig.height=6}
+trail4 |>
+  distinct(race_id, .keep_all = TRUE) |>
+  select(true_participants, finishers_count, dnf_count, dnf_prop) |>
+  summary()
+
+# histogram of dnf proportion
+trail4 |>
+  distinct(race_id, .keep_all = TRUE) |>
+  ggplot(aes(x = dnf_prop)) +
+  geom_histogram(bins = 30) +
+  labs(x = "DNF proportion", y = "Count",
+       title = "DNF proportion histogram")
+
+# plot dnf proportion vs distance
+p1 <- trail4 |>
+  distinct(race_id, .keep_all = TRUE) |>
+  ggplot(aes(x = distance, y = dnf_prop)) +
+  geom_jitter(alpha = 0.5, height = 0.01) +
+  labs(x = "Distance", y = "DNF proportion",
+       title = "DNF proportion ~ Distance")
+
+# plot dnf proportion vs log(distance)
+p2 <- trail4 |>
+  distinct(race_id, .keep_all = TRUE) |>
+  ggplot(aes(x = log(distance), y = dnf_prop)) +
+  geom_jitter(alpha = 0.5, height = 0.01) +
+  labs(x = "log(Distance)", y = "DNF proportion",
+       title = "DNF proportion ~ log(Distance)")
+
+p1 + p2
+
+# plot dnf proportion vs elevation_gain
+p3 <- trail4 |>
+  distinct(race_id, .keep_all = TRUE) |>
+  ggplot(aes(x = elevation_gain, y = dnf_prop)) +
+  geom_jitter(alpha = 0.5, height = 0.01) +
+  labs(x = "Elevation gain", y = "DNF proportion",
+       title = "DNF proportion ~ Elevation gain")
+
+# plot dnf proportion vs log(elevation_gain)
+p4 <- trail4 |>
+  distinct(race_id, .keep_all = TRUE) |>
+  ggplot(aes(x = log1p(elevation_gain), y = dnf_prop)) +
+  geom_jitter(alpha = 0.5, height = 0.01) +
+  labs(x = "log(Elevation gain)", y = "DNF proportion",
+       title = "DNF proportion ~ log(Elevation gain)")
+
+p3 + p4
+```
+
+```{r final_size_dnf}
+dim(trail4)
+```
+
+Use the races of 2022 as test set.
+
+```{r train_test_split_dnf}
+# fixed seed, as in each section of the time analysis, so that code
+# changes above don't change the random samples
+set.seed(123)
+
+# test set
+trail4_test <- trail4 |>
+  filter(date >= as.Date("2022-01-01", "%Y-%m-%d"))
+
+
+dim(trail4_test)[1]
+
+# train set
+trail4 <- trail4 |>
+  anti_join(trail4_test)
+
+dim(trail4)[1]
+```
+
+```{r sample_dnf}
+# one row per race, for the models of the number of DNFs
+trail4_races <- trail4 |>
+  distinct(race_id, .keep_all = TRUE)
+
+# work on a fraction of the data
+trail4 <- trail4 |>
+  sample_frac(0.5) # 0.03
+
+# new dataset size
+dim(trail4)
+```
+
+```{r transform_dataset_dnf}
+elev_mod <- fit_elevation_mod(trail4)
+
+trail4 <- transform_dataset(trail4, elev_mod, nations)
+trail4_test <- transform_dataset(trail4_test, elev_mod, nations)
+trail4_races <- transform_dataset(trail4_races, elev_mod, nations)
+```
+
+## Modeling
+
+### Logistic regression
+
+First we can model the probability that a runner doesn't finish, with a
+logistic regression on the runners.
+
+```{r dnf_model2}
+dnf_mod1 <- glm(dnf ~ distance
+                           + log(distance)
+                           + elevation_gain
+                           + elevation_change
+                           + elevation_gain_res
+                           + terrain_type_roads
+                           + terrain_type_tracks
+                           + terrain_type
+                           + elevation_max
+                           + elevation_delta
+                           + longest_ascent
+                           + weather
+                           + temperature_max
+                           + temperature_delta
+                           + rain_sum
+                           + log1p(rain_sum)
+                           + wind_speed_max
+                           + age
+                           + gender
+                           + runner_continent
+                           + terrain_type : log(distance)
+                           + gender : log(distance)
+                           + runner_continent : log(distance),
+                data = trail4, family = binomial)
+summary(dnf_mod1)
+```
+
+DNFs are rare, so the accuracy alone is misleading: a model that always
+predicts "finisher" is right for every finisher.
+
+```{r dnf_eval}
+probs <- predict(dnf_mod1, trail4, type = "response")
+probs_test <- predict(dnf_mod1, trail4_test, type = "response")
+
+# share of DNFs (train and test)
+c(train = mean(trail4$dnf), test = mean(trail4_test$dnf))
+
+# 0.5 threshold (train)
+table(preds = probs > 0.5, true = trail4$dnf)
+acc_05 <- mean((probs > 0.5) == trail4$dnf)
+acc_05
+```
+
+With a threshold of 0.5, the accuracy is
+`r round(100 * acc_05, 1)`%, about the share of finishers
+(`r round(100 * (1 - mean(trail4$dnf)), 1)`%), and the model predicts
+only `r sum(probs > 0.5)` DNFs out of `r scales::comma(sum(trail4$dnf))`.
+So we evaluate the model with the ROC curve and its AUC, that don't depend
+on the threshold, and we choose the threshold that maximizes the sum of
+sensitivity and specificity on the train set (Youden's index). Then we
+apply the same threshold to the test set, the races of 2022.
+
+```{r dnf_roc, fig.width=10, fig.height=6}
+roc_train <- roc(trail4$dnf, probs, quiet = TRUE)
+roc_test <- roc(trail4_test$dnf, probs_test, quiet = TRUE)
+c(train = auc(roc_train), test = auc(roc_test))
+
+plot(roc_train, print.auc = TRUE)
+plot(roc_test, add = TRUE, col = "red", print.auc = TRUE, print.auc.y = 0.4)
+
+# threshold chosen on the train set
+thresh <- coords(roc_train, x = "best", ret = "threshold")[1, 1]
+thresh
+
+# confusion matrix and metrics on the test set
+preds_test <- probs_test > thresh
+table(preds = preds_test, true = trail4_test$dnf)
+dnf_test_metrics <- c(
+  accuracy = mean(preds_test == trail4_test$dnf),
+  sensitivity = mean(preds_test[trail4_test$dnf]),
+  specificity = mean(!preds_test[!trail4_test$dnf])
+)
+round(dnf_test_metrics, 3)
+```
+
+The AUC is `r round(auc(roc_train), 2)` on the train set and
+`r round(auc(roc_test), 2)` on the test set. With the threshold of
+`r round(thresh, 3)`, on the test set the model detects
+`r round(100 * dnf_test_metrics["sensitivity"])`% of the DNFs
+(sensitivity), and correctly classifies
+`r round(100 * dnf_test_metrics["specificity"])`% of the finishers
+(specificity). So the model ranks the runners by risk reasonably well,
+but it's far from predicting who will drop out.
+
+The calibration shows if the predicted probabilities match the observed
+share of DNFs: we group the test runners in ten bins of predicted
+probability, and compare the average prediction with the observed share.
+
+```{r dnf_calibration, fig.width=10, fig.height=6}
+calib <- data.frame(p = probs_test, y = trail4_test$dnf) |>
+  mutate(bin = ntile(p, 10)) |>
+  summarise(predicted = mean(p), observed = mean(y), n = n(), .by = bin) |>
+  arrange(bin)
+calib
+
+ggplot(calib, aes(x = predicted, y = observed)) +
+  geom_abline(intercept = 0, slope = 1, color = "red", linetype = "dashed") +
+  geom_line() +
+  geom_point() +
+  labs(x = "Predicted DNF probability", y = "Observed DNF share",
+       title = "Calibration on the test set (deciles of predicted probability)")
+```
+
+Note that, as for the finishing time, the runners of the same race are not
+independent: the DNFs of a race depend on that day's conditions, so the
+standard errors of the logistic model are too small.
+
+### Number of DNFs per race
+
+We can also model the number of DNFs of each race. The number of DNFs
+depends on the number of participants, so the count models use
+`log(true_participants)` as an **offset**: they model the DNF rate, and
+the expected count is the rate times the participants.
+We also add `log(true_participants)` as a predictor, to check if the rate
+itself changes with the size of the race.
+
+The models work on one row per race. We build it from all the races of the
+train set, before sampling the runners: sampling the runners first would
+keep almost all the large races and lose many small ones.
+
+```{r dnf_preprocessing_poisson}
+# one row per race, in both the train and the test set
+trail4_races <- trail4_races |>
+  distinct(race_id, .keep_all = TRUE)
+trail4_test_races <- trail4_test |>
+  distinct(race_id, .keep_all = TRUE)
+
+dim(trail4_races)
+dim(trail4_test_races)
+
+dnf_rhs <- formula(~ distance
+                   + log(distance)
+                   + elevation_gain
+                   + elevation_change
+                   + elevation_gain_res
+                   + terrain_type_roads
+                   + terrain_type_tracks
+                   + terrain_type
+                   + elevation_max
+                   + elevation_delta
+                   + longest_ascent
+                   + log(true_participants)
+                   + weather
+                   + temperature_max
+                   + temperature_delta
+                   + rain_sum
+                   + log1p(rain_sum)
+                   + wind_speed_max
+                   + terrain_type : log(distance))
+
+dnf_count_formula <- update(dnf_rhs,
+                            dnf_count ~ . + offset(log(true_participants)))
+dnf_prop_formula <- update(dnf_rhs, cbind(dnf_count, finishers_count) ~ .)
+```
+
+*Note: an earlier version of this analysis used `true_participants` as a
+linear predictor of the log count, without an offset, so a race twice as
+large didn't get twice as many expected DNFs, and very large races got
+absurd predictions. It also built the races from the sampled runners.*
+
+#### Poisson
+
+```{r dnf_model_poisson}
+pois_mod <- glm(dnf_count_formula, data = trail4_races, family = poisson)
+summary(pois_mod)
+```
+
+#### Quasipoisson
+
+The Poisson model assumes that the variance equals the mean. The
+quasipoisson model estimates the dispersion instead: it fits the same
+coefficients, but its standard errors are scaled by the square root of
+the dispersion.
+
+```{r dnf_model_quasipoisson}
+qpois_mod <- glm(dnf_count_formula, data = trail4_races,
+                 family = quasipoisson)
+summary(qpois_mod)
+```
+
+The dispersion is `r round(summary(qpois_mod)$dispersion, 1)`, far from 1:
+the counts are strongly overdispersed, and the Poisson standard errors
+are much too small.
+
+#### Negative binomial
+
+The negative binomial model handles the overdispersion with an extra
+parameter $\theta$: the variance is $\mu + \mu^2 / \theta$.
+
+```{r dnf_model_negbin}
+negbin_mod <- MASS::glm.nb(dnf_count_formula, data = trail4_races)
+summary(negbin_mod)
+```
+
+The estimated $\theta$ is `r round(negbin_mod$theta, 2)`. A small
+$\theta$ means strong overdispersion: some races have many more DNFs
+than others with the same characteristics.
+
+#### Quasibinomial
+
+Finally, we can model the proportion of DNFs of each race, out of its
+participants, with a binomial model. Its predictions can't exceed the
+number of participants. Since the races are overdispersed also with
+respect to the binomial, we use the quasibinomial family.
+
+```{r dnf_model_quasibinomial}
+qbinom_mod <- glm(dnf_prop_formula, data = trail4_races,
+                  family = quasibinomial)
+summary(qbinom_mod)
+```
+
+We compare the AIC and BIC of the models fitted with maximum likelihood
+(the quasi models have no likelihood, so no AIC and BIC).
+
+```{r dnf_aic}
+AIC(pois_mod, negbin_mod)
+BIC(pois_mod, negbin_mod)
+```
+
+The negative binomial model fits much better than the Poisson one.
+
+We can now evaluate the predicted number of DNFs (the quasipoisson model
+has the same predictions as the Poisson one, so we don't repeat it).
+
+```{r dnf_eval_poisson}
+# predicted counts
+dnf_models <- list(pois = pois_mod, negbin = negbin_mod)
+predict_dnf_count <- function(data) {
+  c(lapply(dnf_models, predict, newdata = data, type = "response"),
+    list(qbinom = predict(qbinom_mod, newdata = data, type = "response")
+                  * data$true_participants))
+}
+y_hat_dnf <- predict_dnf_count(trail4_races)
+y_hat_dnf_test <- predict_dnf_count(trail4_test_races)
+
+# train errors
+do.call(build_error_table,
+        lapply(y_hat_dnf,
+               function(y_hat) count_errors(trail4_races$dnf_count, y_hat)))
+
+# predictions larger than the number of participants
+sapply(y_hat_dnf, function(y_hat) sum(y_hat > trail4_races$true_participants))
+
+# test errors
+dnf_test_errors <- do.call(build_error_table,
+                           lapply(y_hat_dnf_test,
+                                  function(y_hat) {
+                                    count_errors(trail4_test_races$dnf_count,
+                                                 y_hat)
+                                  }))
+dnf_test_errors
+
+sapply(y_hat_dnf_test,
+       function(y_hat) sum(y_hat > trail4_test_races$true_participants))
+
+# baseline: the average DNF share of the train races
+baseline_share <- sum(trail4_races$dnf_count) /
+  sum(trail4_races$true_participants)
+dnf_baseline_errors <- unlist(count_errors(
+  trail4_test_races$dnf_count,
+  baseline_share * trail4_test_races$true_participants
+))
+dnf_baseline_errors
+```
+
+*Note: an earlier version of this analysis compared the true counts with
+the predictions on the log scale, and computed the test errors on one row
+per runner instead of one row per race. The predictions are now on the
+count scale, and the test set has one row per race.*
+
+The last table is a baseline that predicts, for each race, the average
+share of DNFs of the train races times its participants. It tells how
+much the characteristics of the race add to its size.
+
+On the test set, the Poisson and quasibinomial models have the lowest
+errors (MAE of `r round(dnf_test_errors["mae", "pois"], 1)` and
+`r round(dnf_test_errors["mae", "qbinom"], 1)` DNFs per race), against
+`r round(dnf_baseline_errors["mae"], 1)` of the baseline: the
+characteristics of the race help, but the number of DNFs stays hard to
+predict.
+
+The negative binomial model, despite its much better likelihood, predicts
+the counts worse (MAE of `r round(dnf_test_errors["mae", "negbin"], 1)`),
+and some of its predictions exceed the participants. Its variance grows
+with the square of the mean, so it gives little weight to the large
+races, which have the largest counts and dominate these errors. In fact
+its coefficients are quite different: for example the one of
+`log(distance)` is `r round(coef(negbin_mod)["log(distance)"], 2)`,
+against `r round(coef(pois_mod)["log(distance)"], 2)` of the Poisson
+model. The negative binomial model describes better the distribution of
+the counts, while the Poisson and quasibinomial models predict better
+the expected number of DNFs of the large races.
+
+In the quasipoisson model, the DNF rate grows with the size of the
+race: doubling the participants multiplies the rate by
+$2^{`r round(coef(qpois_mod)["log(true_participants)"], 2)`} \approx
+`r round(2^coef(qpois_mod)["log(true_participants)"], 2)`$. The negative
+binomial model, that weights the races more evenly, doesn't find this
+effect.
+
+```{r dnf_eval_poisson2, fig.width=10, fig.height=6}
+y <- trail4_races$dnf_count
+
+for (m in names(y_hat_dnf)) {
+  print(ggplot(mapping = aes(x = y, y = y_hat_dnf[[m]])) +
+          geom_point() +
+          geom_abline(intercept = 0, slope = 1, color = "red") +
+          labs(x = "True dnf_count", y = "Predicted dnf_count",
+               title = paste0("Predicted vs true dnf_count (", m, ", train)")))
+}
+```
+
+```{r dnf_eval_poisson22, fig.width=10, fig.height=6}
+y <- trail4_test_races$dnf_count
+
+for (m in names(y_hat_dnf_test)) {
+  print(ggplot(mapping = aes(x = y, y = y_hat_dnf_test[[m]])) +
+          geom_point() +
+          geom_abline(intercept = 0, slope = 1, color = "red") +
+          labs(x = "True dnf_count", y = "Predicted dnf_count",
+               title = paste0("Predicted vs true dnf_count (", m, ", test)")))
+}
+```
+
+The residuals of the negative binomial model:
+
+```{r dnf_eval_poisson5, fig.width=10, fig.height=25, warning=FALSE}
+# warning=FALSE: broom::augment() warns once per session that negbin models
+# fall back to the glm tidier (set on both chunks in case the first is cached)
+ggResidualPlots(negbin_mod, frac = 0.3)
+```
+
+```{r dnf_eval_poisson55, fig.width=10, fig.height=6, warning=FALSE}
+# warning=FALSE: see comment in dnf_eval_poisson5 above
+gg_qqplot(negbin_mod, frac = 0.3)
+```
+
+## Conclusion
+
+* **The risk of a single runner.** The logistic model ranks the runners
+  by risk with a test AUC of `r round(auc(roc_test), 2)`, but it can't
+  tell who will drop out: on the test set it detects
+  `r round(100 * dnf_test_metrics["sensitivity"])`% of the DNFs, and
+  misclassifies `r round(100 * (1 - dnf_test_metrics["specificity"]))`%
+  of the finishers.
+* **The number of DNFs per race.** The counts are strongly overdispersed
+  (quasipoisson dispersion of `r round(summary(qpois_mod)$dispersion, 1)`):
+  the best count models reduce the test MAE from
+  `r round(dnf_baseline_errors["mae"], 1)` (participants times the
+  average DNF share) to `r round(min(dnf_test_errors["mae", ]), 1)` DNFs
+  per race.
+* **Next steps.** The runners of the same race aren't independent, so
+  the standard errors of the logistic model are too small. A
+  mixed-effects logistic model (`glmer` with a `(1 | race_id)` random
+  intercept), or cluster-robust standard errors by race, would take this
+  into account.

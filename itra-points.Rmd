@@ -1,0 +1,699 @@
+---
+title: "Trail running analysis: ITRA points"
+author: "Giacomo Rosin"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    theme: cosmo
+    toc: true
+    number_sections: false
+    toc_depth: 4
+---
+
+Data source: race results and race characteristics from
+[ITRA](https://itra.run) (2013–2022), with the weather of the race day
+added from a historical weather API. The dataset isn't distributed with
+this repository (see the README). `dataset-analysis.Rmd` cleans it into
+`data/trail-clean.csv`, the input of this analysis.
+
+*This is a side analysis, done mostly for fun and to experiment with
+classification models (multinomial, binomial, and ordinal regression).
+It is less polished than the main analysis, the model of the finishing
+time ([time.html](time.html)), and it is kept short.*
+
+## Introduction
+
+```{r setup, include=FALSE, cache=FALSE}
+knitr::opts_chunk$set(echo = TRUE, cache = TRUE, cache.lazy = FALSE,
+                      autodep = TRUE, error = TRUE, message=FALSE,
+                      # warnings are shown; the chunks with known harmless
+                      # warnings turn them off one by one
+                      warning=TRUE,
+                      # 1x images (about the width of the page): 2x doubles
+                      # the size of the HTML
+                      fig.retina = 1)
+knitr::dep_auto()
+# shared code: libraries, functions, data loading and cleaning (the empty
+# chunks below with the same labels run it)
+knitr::read_chunk("common.R")
+```
+
+The ITRA points are a score given to each race computed using some kind of
+formula that takes into account the characteristics of the race.
+This score should approximate the difficulty of the race.
+We can try to model the ITRA points using the other predictors,
+in the dataset to see if we can come up with a reasonable formula,
+effectively reverse engineering the original formula.
+
+## Setup
+
+The libraries, the helper functions, the loading of the data, and the
+final cleaning (dropping relays, multi-stage and "last-man-standing"
+races) are the same as in the time analysis, and so are the functions
+that fit the model of the elevation gain on the distance and transform
+the dataset (see the predictor engineering section of the time
+analysis). Their code is in `common.R`, and it isn't shown here.
+
+```{r libs, echo=FALSE, results='hide', message=FALSE, warning=FALSE, cache=FALSE}
+```
+
+```{r seed, include=FALSE}
+set.seed(123)
+```
+
+```{r functions, echo=FALSE}
+```
+
+```{r load_data, echo=FALSE, cache.lazy = FALSE}
+```
+
+```{r drop_exotic_races, echo=FALSE}
+```
+
+```{r fit_elevation_mod, echo=FALSE}
+```
+
+```{r transform_dataset_function, echo=FALSE}
+```
+
+## Data preprocessing
+
+As in the time analysis, we perform a preprocessing of the dataset, to
+drop the missing values and to add some useful predictors.
+
+As we will see in the next section, the ITRA points are highly correlated
+with the time, so it seems reasonable to assume that the missing at
+random analysis of the time analysis still provides some good
+insights that the missing at random hypothesis holds for the predictors.
+It makes sense, though, to check if the missing at random assumption
+holds also for the actual `itra_points` variable. Knowing that, being it
+the response variable, we can't do anything other than dropping the missing
+values.
+
+```{r missing_itra_points_count, include=FALSE}
+num_races <- trail |>
+  distinct(race_id) |>
+  nrow() |>
+  scales::comma()
+
+num_itra_points_missing <- trail |>
+  distinct(race_id, .keep_all = TRUE) |>
+  filter(is.na(itra_points)) |>
+  nrow() |>
+  scales::comma()
+```
+
+There are `r num_itra_points_missing`/`r num_races` missing values
+in the `itra_points` variable.
+
+One of the main predictors for them should be the distance, so we may try to
+understand if the missing values are related to the distance.
+
+```{r missing_itra_points_analysis1, fig.width=10, fig.height=6}
+# distribution of distance for rows with and without missing values
+trail |>
+  distinct(race_id, .keep_all = TRUE) |>
+  ggplot(aes(x = distance, fill = is.na(itra_points))) +
+  geom_histogram(bins = 30, na.rm = TRUE) +
+  scale_y_continuous(labels = scales::comma) +
+  labs(x = "Distance", y = "Count",
+       title = "Histogram of distance for rows with and without missing values",
+       fill = "Missing values")
+```
+
+They don't seem to be related to the distance, which is good news.
+
+However it seems that the missing values are more frequent in the last years.
+
+```{r missing_itra_points_analysis2, fig.width=10, fig.height=6}
+# distribution of races without itra_points over time
+trail |>
+  distinct(race_id, .keep_all = TRUE) |>
+  mutate(year = format(date, "%Y")) |>
+  ggplot(aes(x = year, fill = is.na(itra_points))) +
+  geom_bar(position = "fill", na.rm = TRUE) +
+  scale_y_continuous(labels = scales::percent) +
+  labs(x = "Year", y = "Proportion",
+       title = "Proportion of races without ITRA points over time",
+       fill = "Missing ITRA points")
+```
+
+Knowing that it might induce bias in the analysis we proceed to drop
+the missing values.
+
+```{r itra_points_analysis}
+# select useful columns and drop NAs
+trail3 <- trail |>
+  select(race_id, distance, elevation_gain, elevation_loss, terrain_type_paths,
+         terrain_type_tracks, terrain_type_roads, elevation_max, elevation_min,
+         elevation_avg, longest_ascent, longest_descent, date,
+         weather_code, temperature_max, temperature_min, temperature_mean,
+         rain_sum, wind_speed_max, age, gender, nationality, rank,
+         time, itra_points) |>
+  # distinct(race_id, .keep_all = TRUE) |>
+  na.omit() |>
+  mutate(itra_points = as.factor(itra_points))
+```
+
+## Relationship between ITRA points and time
+
+Before proceeding with the analysis, we can look at the relation between
+the ITRA points and the time, to understand how good the ITRA points are
+for predicting the time.
+
+```{r itra_points_analysis2, fig.width=10, fig.height=6}
+# boxplot of time given itra points
+trail3 |>
+  ggplot(aes(x = itra_points, y = log(time))) +
+  geom_boxplot() +
+  labs(x = "ITRA points", y = "log(time)",
+       title = "log(time) ~ ITRA points")
+
+# model log(time) ~ itra_points
+time_mod <- lm(log(time) ~ itra_points, data = trail3)
+summary(time_mod)
+```
+
+As we can see, the ITRA points is a rather good predictor of the time,
+in fact it explains `r round(summary(time_mod)$r.squared, 2) * 100`% of
+the variance.
+That's less than the log of the distance alone explains on the same data
+(`r round(summary(lm(log(time) ~ log(distance), data = trail3))$r.squared, 2) * 100`%): the points
+group the races into only seven levels, so they lose part of the
+information of the distance and the elevation gain.
+
+Also, the residuals look quite good, with no evident pattern, and constant
+variance.
+However, we can see that they are not normally distributed,
+in fact the QQ-plot shows they have a heavier tail than the normal distribution.
+
+```{r itra_points_analysis3, fig.width=10, fig.height=6}
+ggResidualPlots(time_mod)
+gg_qqplot(time_mod)
+```
+
+We can take a closer look at the coefficients of the model, to understand
+how much each additional ITRA point shifts the average time.
+
+```{r itra_points_analysis4}
+cfs <- coef(time_mod)
+round(cfs, 2)
+```
+
+The intercept is `r round(cfs[1], 2)`, meaning that a race that is given 0
+ITRA points is expected to take a time of
+$e^{`r round(cfs[1], 2)`} = `r round(exp(cfs[1]), 2)`$ hours on average.
+
+Here we can see the expected time for each ITRA point.
+
+```{r itra_points_analysis5}
+expected_time <- exp(c(cfs[1], cfs[1] + cfs[-1]))
+round(expected_time, 2)
+```
+
+Each additional ITRA point is associated with an increase of the average time.
+Increasing the ITRA points by 1 has a multiplicative effect on the average
+time (of the previous level):
+
+```{r itra_points_analysis6}
+cfs_eff <- exp(diff(c(0, cfs[-1])))
+round(cfs_eff, 2)
+```
+
+For example going from 3 to 4 ITRA points is associated with an increase
+of the average time of `r round(cfs_eff[4], 2)` times. Equivalently,
+the ratio between the expected times at 4 and 3 ITRA points is
+$\frac{`r round(expected_time[5], 2)`}{`r round(expected_time[4], 2)`} =
+`r round(expected_time[5] / expected_time[4], 2)`$.
+
+## Reverse engineering the ITRA points formula
+
+Now we can proceed with the analysis of the ITRA points.
+First of all we keep just an observation for each race, being `itra_points`
+a characteristic of the race, and not of the runner.
+
+```{r final_size_itra_points}
+trail3 <- trail3 |>
+  distinct(race_id, .keep_all = TRUE)
+
+dim(trail3)
+```
+
+ITRA publishes how it assigns the points: it computes the km-effort of the
+race, its distance plus its elevation gain divided by 100, and maps it to
+the points with fixed thresholds (0–24 km-effort is 0 points, then 25–44,
+45–74, 75–114, 115–154, 155–209, and 210 or more is 6 points).
+We can check how often this rule matches the points in the dataset,
+year by year.
+
+```{r itra_points_public_formula, fig.width=10, fig.height=6}
+# ITRA's published rule: points from the km-effort
+itra_formula_points <- function(distance, elevation_gain) {
+  km_effort <- distance + elevation_gain / 100
+  cut(km_effort, breaks = c(-Inf, 25, 45, 75, 115, 155, 210, Inf),
+      right = FALSE, labels = 0:6)
+}
+
+itra_match <- trail3 |>
+  mutate(year = format(date, "%Y"),
+         formula_points = itra_formula_points(distance, elevation_gain),
+         match = as.character(formula_points) == as.character(itra_points)) |>
+  summarise(races = n(), match = mean(match), .by = year) |>
+  arrange(year)
+itra_match
+
+ggplot(itra_match, aes(x = year, y = match)) +
+  geom_col() +
+  scale_y_continuous(labels = scales::percent) +
+  labs(x = "Year", y = "Races matching the published rule",
+       title = "Share of races whose ITRA points match the km-effort rule")
+```
+
+The rule matches most of the races from 2019 on, but much fewer before:
+the points were assigned in a different way before 2019. A single model
+for all the years would mix two scoring systems, so from now on we keep
+only the races from 2019 on, and we use the published rule as the
+baseline to beat.
+
+```{r itra_points_recent}
+trail3 <- trail3 |>
+  filter(date >= as.Date("2019-01-01"))
+
+dim(trail3)
+```
+
+*Note: an earlier version of this analysis used the races of all the
+years.*
+
+As always, we split the dataset into train and test set, to have
+some unseen data to test the model on.
+
+```{r train_test_split_itra_points}
+# fixed seed, as in each section of the time analysis, so that code
+# changes above don't change the random samples
+set.seed(123)
+
+num <- trail3 |>
+  distinct(race_id) |>
+  nrow()
+num <- round(num * 0.25)
+
+# test set
+trail3_test <- trail3 |>
+  filter(race_id %in% sample(unique(race_id), num))
+
+dim(trail3_test)[1]
+
+# train set
+trail3 <- trail3 |>
+  anti_join(trail3_test)
+
+dim(trail3)[1]
+```
+
+To speed up the analysis, we can work on a fraction of the data.
+
+```{r sample_itra_points}
+# work on a fraction of the data
+trail3 <- trail3 |>
+  sample_frac(0.5) # 0.03
+
+# new dataset size
+dim(trail3)
+```
+
+Use the function of the time analysis (`transform_dataset()`) to
+transform the dataset, by adding and removing some predictors.
+
+```{r transform_dataset_itra_points}
+elev_mod <- fit_elevation_mod(trail3)
+
+trail3 <- transform_dataset(trail3, elev_mod, nations)
+trail3_test <- transform_dataset(trail3_test, elev_mod, nations)
+```
+
+### Modeling
+
+ITRA points are a categorical variable. So we can try to fit a multinomial
+logistic regression model.
+
+```{r itra_points_eda, fig.width=10, fig.height=10}
+# pairplot
+trail3 |>
+  select(itra_points, distance, elevation_gain, elevation_max,
+         elevation_gain_res) |>
+  mutate(log_distance = log(distance),
+         log_elevation_gain = log1p(elevation_gain),
+         log_elevation_max = log1p(elevation_max)) |>
+  select(-distance, -elevation_gain, -elevation_max) |>
+  relocate(elevation_gain_res, .after = log_elevation_max) |>
+  ggpairs(aes(color = itra_points, alpha = 0.5),
+          lower = list(combo = wrap(ggally_facethist, bins = 30)),
+          upper = list(continuous = wrap(ggally_cor, stars = FALSE)))
+```
+
+The previous plot makes it clear that the ITRA points are strongly related
+with the logarithm of the distance.
+
+We can start by trying a simple model with just the distance as predictor.
+
+The default of 100 iterations of `multinom` is not enough for the larger
+models below, so we raise it to 1000 and check the convergence after the
+fits.
+
+*Note: an earlier version of this analysis used the default, so
+`itra_mod5` and `itra_mod_all` stopped before converging, with a higher
+deviance and slightly different accuracies.*
+
+```{r itra_points_model1}
+itra_mod1 <- multinom(itra_points ~ distance,
+                      data = trail3, trace = FALSE, maxit = 1000)
+summary(itra_mod1, Wald.ratios = TRUE)
+```
+
+Now we can try with the logarithm of the distance.
+
+```{r itra_points_model2}
+itra_mod2 <- multinom(itra_points ~ log(distance),
+                      data = trail3, trace = FALSE, maxit = 1000)
+summary(itra_mod2, Wald.ratios = TRUE)
+```
+
+We can also try to add the elevation gain as predictor.
+
+```{r itra_points_model3}
+itra_mod3 <- multinom(itra_points ~ distance + elevation_gain,
+                      data = trail3, trace = FALSE, maxit = 1000)
+summary(itra_mod3, Wald.ratios = TRUE)
+```
+
+We can also try to add the logarithm of the elevation gain as predictor.
+
+```{r itra_points_model4}
+itra_mod4 <- multinom(itra_points ~ log(distance) + log1p(elevation_gain),
+                      data = trail3, trace = FALSE, maxit = 1000)
+summary(itra_mod4, Wald.ratios = TRUE)
+```
+
+And also an interaction between the logarithm of the distance and of
+the elevation gain.
+
+```{r itra_points_model5}
+itra_mod5 <- multinom(itra_points ~ log(distance) * log1p(elevation_gain),
+                      data = trail3, trace = FALSE, maxit = 1000)
+summary(itra_mod5, Wald.ratios = TRUE)
+```
+
+All the fits converge (`convergence` is 0, while 1 would mean that the
+iteration limit was reached):
+
+```{r itra_points_convergence}
+sapply(list(itra_mod1, itra_mod2, itra_mod3, itra_mod4, itra_mod5),
+       \(m) m$convergence)
+```
+
+```{r itra_points_aic}
+AIC(itra_mod1, itra_mod2, itra_mod3, itra_mod4, itra_mod5)
+BIC(itra_mod1, itra_mod2, itra_mod3, itra_mod4, itra_mod5)
+```
+
+The Wald ratios of these models are all well above 2 in absolute value,
+which would normally point to clearly significant predictors, but here
+they can't be trusted. In `itra_mod3` and `itra_mod5` the intercept Wald
+ratios reach the thousands (or even millions), which isn't plausible
+with about `r scales::comma(nrow(trail3))` races. To compute standard
+errors, `multinom` numerically inverts the Hessian of the log-likelihood,
+and that matrix becomes badly conditioned for two reasons: the published
+km-effort rule separates the point levels almost perfectly (flattening
+the likelihood in some directions), and the predictors either differ
+greatly in scale (elevation gain in meters next to distance in km) or
+are strongly correlated (the log terms and their interaction). Inverting
+such a Hessian can make estimated variances collapse toward zero,
+inflating the Wald ratios. The fitted probabilities, AIC, BIC, and
+accuracies are still valid, so we compare the models with AIC, BIC, and
+accuracy instead.
+
+The AIC and BIC values give clear preference to the model `itra_mod5`,
+which contains the interaction between the logarithm of the distance
+and of the elevation gain.
+
+We can also try to fit a model with all the predictors.
+Since it keeps the interaction between the log of the distance and the
+log of the elevation gain, it doesn't include `elevation_gain_res`, which
+is a linear combination of the two.
+
+```{r itra_points_model6}
+itra_mod_all <- multinom(itra_points ~ log(distance) * log1p(elevation_gain)
+                                       + elevation_change
+                                       + elevation_delta
+                                       + longest_ascent
+                                       + terrain_type
+                                       + terrain_type : log(distance),
+                         data = trail3, trace = FALSE, maxit = 1000)
+itra_mod_all$convergence
+summary(itra_mod_all, Wald.ratios = TRUE)
+```
+
+This fit is unstable. Almost no road race has 5 or 6 ITRA points (the
+road races are very few, as the following table shows), so the
+coefficients of `terrain_typeroad` for these levels drift towards
+infinity (quasi-complete separation): their standard errors are `NaN` or
+absurdly small, and so are their Wald statistics. As for `itra_mod5`,
+the Wald statistics of the other coefficients are also implausibly large
+(up to millions for the intercepts), so the standard errors of this
+model can't be trusted.
+
+```{r itra_points_model6_separation}
+table(terrain_type = trail3$terrain_type, itra_points = trail3$itra_points)
+```
+
+Keeping this in mind, the not significant predictors are:
+
+```{r itra_points_model6_sig}
+tidy(itra_mod_all) |>
+  filter(p.value > 0.05) |>
+  select(term, y.level, p.value)
+```
+
+```{r itra_points_aic2}
+itra_aic2 <- AIC(itra_mod1, itra_mod2, itra_mod3, itra_mod4, itra_mod5, itra_mod_all)
+itra_bic2 <- BIC(itra_mod1, itra_mod2, itra_mod3, itra_mod4, itra_mod5, itra_mod_all)
+itra_aic2
+itra_bic2
+```
+
+The AIC of `itra_mod_all` is
+`r round(itra_aic2["itra_mod_all", "AIC"])`, against
+`r round(itra_aic2["itra_mod5", "AIC"])` for `itra_mod5`. The BIC, which
+penalizes its `r itra_aic2["itra_mod_all", "df"]` parameters (against
+`r itra_aic2["itra_mod5", "df"]`) more strongly, is
+`r round(itra_bic2["itra_mod_all", "BIC"])`, against
+`r round(itra_bic2["itra_mod5", "BIC"])`.
+
+Contingency table of the observed and predicted ITRA points.
+
+```{r itra_points_model5_table}
+# contingency table mod5
+table(preds = predict(itra_mod5, trail3), true = trail3$itra_points)
+table(preds = predict(itra_mod5, trail3_test), true = trail3_test$itra_points)
+
+# accuracy
+mean(predict(itra_mod5, trail3) == trail3$itra_points)
+mean(predict(itra_mod5, trail3_test) == trail3_test$itra_points)
+```
+
+```{r itra_points_model6_table}
+# contingency table mod_all
+table(preds = predict(itra_mod_all, trail3), true = trail3$itra_points)
+table(preds = predict(itra_mod_all, trail3_test), true = trail3_test$itra_points)
+
+# accuracy
+mean(predict(itra_mod_all, trail3) == trail3$itra_points)
+mean(predict(itra_mod_all, trail3_test) == trail3_test$itra_points)
+```
+
+The extra predictors don't help: `itra_mod_all` is less accurate than
+`itra_mod5` on the test set
+(`r sprintf("%.1f", 100 * mean(predict(itra_mod_all, trail3_test) == trail3_test$itra_points))`%
+against
+`r sprintf("%.1f", 100 * mean(predict(itra_mod5, trail3_test) == trail3_test$itra_points))`%),
+while on the train set the accuracies are
+`r sprintf("%.1f", 100 * mean(predict(itra_mod_all, trail3) == trail3$itra_points))`%
+and
+`r sprintf("%.1f", 100 * mean(predict(itra_mod5, trail3) == trail3$itra_points))`%.
+Its lower deviance doesn't translate into better predicted levels, and
+together with the unstable coefficients this makes the simpler
+`itra_mod5` preferable.
+
+
+
+
+ITRA points are an ordinal categorical variable.
+It could also be a reasonable assumption that the difference between
+two consecutive values is the "same". So it would make sense to use
+a model that takes into account this information.
+There are models specifically designed for this kind of data, but a simple
+approach we could try is to fit a binary logistic regression model
+and use the predicted probabilities as a proxy for the ITRA points.
+
+```{r itra_points_binomial_proxy, warning=FALSE}
+# warning=FALSE: glm warns about the non-integer number of successes of the
+# proxy, which is expected here
+itra_points_proxy <- as.numeric(as.character(trail3$itra_points)) / 6
+itra_mod6 <- glm(itra_points_proxy ~ log(distance) * log1p(elevation_gain)
+                                     + elevation_delta
+                                     + terrain_type
+                                     + terrain_type : log(distance),
+                 data = trail3, family = binomial)
+summary(itra_mod6)
+
+itra_mod8 <- glm(itra_points_proxy ~ I(distance + elevation_gain/100),
+                 data = trail3, family = binomial)
+summary(itra_mod8)
+```
+
+```{r itra_points_binary_fun}
+predict_itra_points <- function(model, data) {
+  probs <- predict(model, data, type = "response")  # predicted probabilities
+  itra_points <- round(probs * 7 - 0.5)
+  itra_points <- ifelse(itra_points < 0, 0, itra_points)
+  itra_points <- ifelse(itra_points > 6, 6, itra_points)
+  itra_points <- itra_points |> as.character() |> as.factor()
+  itra_points
+}
+```
+
+```{r itra_points_binary_table}
+table(preds = predict_itra_points(itra_mod6, trail3), true = trail3$itra_points)
+table(preds = predict_itra_points(itra_mod6, trail3_test), true = trail3_test$itra_points)
+
+# accuracy
+mean(predict_itra_points(itra_mod6, trail3) == trail3$itra_points)
+mean(predict_itra_points(itra_mod6, trail3_test) == trail3_test$itra_points)
+
+
+table(preds = predict_itra_points(itra_mod8, trail3), true = trail3$itra_points)
+table(preds = predict_itra_points(itra_mod8, trail3_test), true = trail3_test$itra_points)
+
+# accuracy
+mean(predict_itra_points(itra_mod8, trail3) == trail3$itra_points)
+mean(predict_itra_points(itra_mod8, trail3_test) == trail3_test$itra_points)
+```
+
+In my head, this could have been a reasonable approach to try to exploit the
+ordering of the ITRA points, but it doesn't seem to work very well.
+Maybe the assumption that the difference between two consecutive values
+is the "same" across the whole range is too strong.
+Thinking harder about it, I realized that a possible problem is the shape
+of the logistic function, which, to output a probability, squashes
+the whole real line into the interval $[0, 1]$, and so, to predict the extremes,
+the linear model (that predicts the log-odds) has to be very confident
+(very high or very low values (log-odds)), and conversely,
+when it's closer to the linear regime (center) of the logistic function,
+small changes in the linear model are enough to change the predicted
+probability by a lot.
+
+### Ordinal regression
+
+The ITRA points are ordered, and ordinal regression is the model
+designed for this kind of data. The proportional odds model
+(`MASS::polr`) assumes that a latent continuous "difficulty" is a linear
+function of the predictors, and that the points are obtained by cutting
+it at some thresholds (the cutpoints), estimated together with the
+coefficients. This is exactly the structure of the published rule, where
+the latent variable is the km-effort.
+
+We fit two ordinal models: one with the same predictors as `itra_mod5`,
+and one with only the log of the km-effort.
+
+Since 2019 the published rule separates some levels almost perfectly,
+and the default starting values of `polr` (from a binary logistic
+regression) diverge. So we start the optimization from zero
+coefficients, and cutpoints that match the observed share of each level.
+
+```{r itra_points_polr}
+polr_start <- function(formula, data) {
+  n_coefs <- ncol(model.matrix(formula, data)) - 1  # without intercept
+  cum_props <- cumsum(table(data$itra_points)) / nrow(data)
+  c(rep(0, n_coefs), qlogis(cum_props[-length(cum_props)]))
+}
+
+polr_formula1 <- itra_points ~ log(distance) * log1p(elevation_gain)
+itra_polr1 <- MASS::polr(polr_formula1, data = trail3, Hess = TRUE,
+                         start = polr_start(polr_formula1, trail3))
+summary(itra_polr1)
+
+polr_formula2 <- itra_points ~ log(distance + elevation_gain / 100)
+itra_polr2 <- MASS::polr(polr_formula2, data = trail3, Hess = TRUE,
+                         start = polr_start(polr_formula2, trail3))
+summary(itra_polr2)
+```
+
+With a single predictor, the cutpoints of `itra_polr2` can be translated
+back into km-effort thresholds ($e^{\zeta_k / \beta}$), and compared with
+the published ones (25, 45, 75, 115, 155, 210):
+
+```{r itra_points_polr_thresholds}
+round(exp(itra_polr2$zeta / coef(itra_polr2)), 1)
+```
+
+### Comparison
+
+Finally, we compare the accuracy of all the models with the published
+rule, on the train and test set.
+
+```{r itra_points_comparison}
+itra_predictions <- function(data) {
+  list(
+    published_rule = itra_formula_points(data$distance, data$elevation_gain),
+    multinom_mod5 = predict(itra_mod5, data),
+    multinom_all = predict(itra_mod_all, data),
+    proxy_mod6 = predict_itra_points(itra_mod6, data),
+    proxy_mod8 = predict_itra_points(itra_mod8, data),
+    polr1 = predict(itra_polr1, data, type = "class"),
+    polr2 = predict(itra_polr2, data, type = "class")
+  )
+}
+
+itra_accuracy <- function(data) {
+  sapply(itra_predictions(data),
+         function(pred) mean(as.character(pred) == as.character(data$itra_points)))
+}
+
+itra_acc <- rbind(train = itra_accuracy(trail3), test = itra_accuracy(trail3_test))
+round(t(itra_acc), 3)
+```
+
+The published rule is right for
+`r round(100 * itra_acc["test", "published_rule"])`% of the test races,
+and none of the models beats it: the best one
+(`r names(which.max(itra_acc["test", -1]))`) reaches
+`r round(100 * max(itra_acc["test", -1]))`%.
+The rule cuts a single variable at sharp thresholds, and the models can
+only approximate it from the data. For example, the ordinal model on the
+km-effort recovers thresholds close to the published ones, but slightly
+off, and that costs some accuracy. The binomial proxy is far behind, as
+expected from the discussion above.
+The races where even the published rule fails are likely exceptions, or
+races whose distance or elevation gain changed after the points were
+assigned.
+
+## Conclusion
+
+* **The ITRA points summarize the distance and the elevation gain.** They
+  explain `r round(summary(time_mod)$r.squared, 2) * 100`% of the
+  variance of the log of the time, less than the log of the distance
+  alone, since they group the races into only seven levels.
+* **The scoring changed in 2019.** Since 2019 the points follow the
+  published km-effort rule, which matches
+  `r round(100 * itra_acc["test", "published_rule"])`% of the test races.
+  Before 2019 they were assigned in a different way.
+* **The models approximate the rule.** The best model learned from the
+  data reaches `r round(100 * max(itra_acc["test", -1]))`% accuracy, and
+  the ordinal model on the km-effort recovers thresholds close to the
+  published ones.
+* **Lessons on the models.** With almost perfectly separated classes, the
+  standard errors of `multinom` can't be trusted, and the larger models
+  need more than the default number of iterations to converge. The
+  binomial proxy shows why an ordered response needs a model built for
+  it, such as the proportional odds model.
