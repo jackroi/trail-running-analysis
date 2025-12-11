@@ -1,3 +1,0 @@
-To make package installation work, needed to install:
-sudo apt install fftw3
-sudo apt install libfftw3-dev

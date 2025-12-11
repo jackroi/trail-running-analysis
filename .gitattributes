@@ -1,0 +1,2 @@
+# Rendered notebooks: keep them out of the language stats and collapse their diffs
+*.html linguist-generated
