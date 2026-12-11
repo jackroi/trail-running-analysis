@@ -4125,11 +4125,12 @@ of the models are roughly proportional to the time: a 15% error is 9
 minutes on a 1 hour race and 4.5 hours on a 30 hour one. So the errors
 in hours mostly measure the longest races, and the squared errors in
 hours (MSE and RMSE) even more so: a few long races, some with wrong
-data, would dominate them. That’s why we don’t use them. Moreover, all
-the models predict <code>exp()</code> of the predicted log time, an
-estimate of the median time, not of the mean (retransformation bias).
-The median is what minimizes the absolute errors, while the squared
-errors would favour the mean.</p>
+data or unusual formats (such as stage races), would dominate them.
+That’s why we don’t use them. Moreover, all the models predict
+<code>exp()</code> of the predicted log time, an estimate of the median
+time, not of the mean (retransformation bias). The median is what
+minimizes the absolute errors, while the squared errors would favour the
+mean.</p>
 <p>The train errors:</p>
 <pre class="r"><code># train errors
 err_base &lt;- regr_errors(trail1$time, exp(predict(base_mod, trail1)))
@@ -6195,9 +6196,12 @@ of about 300 km or more:</p>
 <p>Only 75 of the 14068 training races are longer than 300 km, so on
 these races the model extrapolates, and it often overestimates the time.
 Some races are instead much slower than the model predicts, such as the
-Spine race and the Ultra Trail Qingdao. And at least one is wrong data:
-the Annapurna Mandala Trail 2015, 293 km with more than 14,000 m of
-climbing, won in 27 hours.</p>
+Spine race and the Ultra Trail Qingdao. And one is a different kind of
+race: the Annapurna Mandala Trail 2015 (293 km with more than 14,000 m
+of climbing, won in 27 hours) is a stage race in 10 stages, so its time
+is the sum of the stages, without the rest between them. The dataset
+doesn’t mark the stage races, so the models treat them as non-stop
+races.</p>
 </div>
 </div>
 </div>
@@ -6258,16 +6262,18 @@ indicative.</li>
 <li><strong>Data quality.</strong> The weather was looked up by city
 name, and some cities were geocoded to the wrong place. Some races are
 not classic trail races (backyard ultras, vertical kilometers, walking
-events), as the race effects of the mixed model show, and some results
-are wrong, such as a 293 km race won in 27 hours. The rows with missing
-values were dropped, assuming they are missing at random.</li>
+events), as the race effects of the mixed model show, and some are stage
+races, whose time is the sum of the stages (e.g. a 293 km race in 10
+stages, won in 27 hours). The rows with missing values were dropped,
+assuming they are missing at random.</li>
 </ul>
 </div>
 <div id="next-steps" class="section level3">
 <h3>Next steps</h3>
 <ul>
 <li>Drop the races that are not classic trail races, flagged by the race
-effects of the mixed model, and refit the models.</li>
+effects of the mixed model, and the stage races, and refit the
+models.</li>
 <li>Compute cluster-robust (by race) standard errors for the
 <code>lm</code> models. A mixed model isn’t possible for the winners,
 since there is one winner per race: it would need to group the editions
