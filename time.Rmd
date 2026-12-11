@@ -624,7 +624,7 @@ computation.
 ```{r sample}
 # work on a fraction of the data
 trail1 <- trail1 |>
-  sample_frac(0.2)  # 0.03
+  sample_frac(0.5)
 
 # new dataset size
 dim(trail1)
@@ -904,6 +904,18 @@ It's an always positive variable, and it's positively skewed.
 
 This suggests to use a log transformation, that takes care of both
 these issues.
+
+The models only need the training sample, while the full dataset
+(`trail`, and `trail_clean` it comes from) takes a few GB of memory.
+We keep the two small parts of it used later, the race names and the
+race winners, and drop the rest:
+
+```{r free_memory, cache=FALSE}
+race_names <- trail |> distinct(race_id, name, subname)
+trail_winners <- trail |> filter(rank == 1)
+rm(trail, trail_clean)
+invisible(gc())
+```
 
 #### Formula
 
@@ -1407,6 +1419,9 @@ performance degraded a lot.
 As in the linear models, the elevation gain enters only through
 `s(elevation_gain_res)`: `s(distance)` and `s(elevation_gain)` together
 could already reproduce a linear effect of the residual.
+The model is fitted with `bam()`, the version of `gam()` for big
+datasets: it chooses the smoothness by fast REML and bins the values of
+each predictor, which takes much less time and memory.
 
 ```{r splines, fig.width=10, fig.height=6}
 time_formula_splines <- with(trail1, log(time) ~ s(distance)
@@ -1422,7 +1437,7 @@ time_formula_splines <- with(trail1, log(time) ~ s(distance)
                                           + s(age)
                                           + gender
                                           + runner_continent)
-gam_mod <- gam(time_formula_splines, data = trail1)
+gam_mod <- bam(time_formula_splines, data = trail1, discrete = TRUE)
 summary(gam_mod)
 ```
 
@@ -1786,7 +1801,7 @@ runners are about $e^{0.2} \approx 1.22$ times slower than predicted.
 race_effects <- ranef(mixed_short)$race_id |>
   tibble::rownames_to_column("race_id") |>
   rename(effect = `(Intercept)`) |>
-  left_join(trail |> distinct(race_id, name, subname), by = "race_id")
+  left_join(race_names, by = "race_id")
 
 ggplot(race_effects, aes(x = effect)) +
   geom_histogram(bins = 60) +
@@ -1900,7 +1915,7 @@ fix_data_function <- function(train, test) {
 }
 
 # baseline
-fit_function <- function(data) lm(formula(base_mod), data = data)
+fit_function <- function(data) lm(formula(base_mod), data = data, model = FALSE)
 predict_function <- function(model, data) exp(predict(model, data))
 err_base <- compute_k_fold_cv_errors(fit_function,
                                      predict_function,
@@ -1911,7 +1926,7 @@ err_base <- compute_k_fold_cv_errors(fit_function,
                                      k = 10)
 
 # stepwise
-fit_function <- function(data) lm(formula(step_mod), data = data)
+fit_function <- function(data) lm(formula(step_mod), data = data, model = FALSE)
 predict_function <- function(model, data) exp(predict(model, data))
 err_step <- compute_k_fold_cv_errors(fit_function,
                                      predict_function,
@@ -1954,7 +1969,9 @@ err_lasso <- compute_k_fold_cv_errors(fit_function,
                                       k = 10)
 
 # gam
-fit_function <- function(data) gam(time_formula_splines, data = data)
+fit_function <- function(data) {
+  bam(time_formula_splines, data = data, discrete = TRUE)
+}
 predict_function <- function(model, data) exp(predict(model, data))
 err_gam <- compute_k_fold_cv_errors(fit_function,
                                     predict_function,
@@ -2036,11 +2053,12 @@ round(t, 4)
 time_test_errors <- t
 ```
 
-At the end the best models from the prediction point of view are the
-lasso regression and the GAM. The lasso has the lowest MSE and RMSE,
-while the GAM has the lowest MAPE, but the differences between the two
-are small, and the mixed model with the stepwise predictors is almost as
-good. The regularization keeps the variance of the lasso low, so it
+At the end the best model from the prediction point of view is the
+lasso regression, with the lowest MSE and MAE on both the cross
+validation and the test data. The GAM and the mixed model with the
+stepwise predictors are almost as good, and on the MAPE the differences
+between these three models are within a tenth of a percentage
+point. The regularization keeps the variance of the lasso low, so it
 generalizes well to unseen data.
 
 The ridge has slightly higher errors, and it keeps all the predictors,
@@ -2057,8 +2075,9 @@ but it's the easiest to interpret.
 The stepwise model has fewer predictors, and it's more interpretable.
 The errors are often quite good, but it has some really bad errors,
 sometimes, which suggests that it suffers a bit from overfitting.
-This shows in the cross validation: its MAPE is in line with the other
-models, but its MSE is huge, so a few predictions are extremely wrong.
+This shows in the cross validation and on the test data: its MAPE is in
+line with the other models (even slightly lower), but its MSE is huge,
+so a few predictions are extremely wrong.
 The model includes `I(distance^3)` and `I(elevation_gain^2)`, that
 likely extrapolate badly when a fold leaves out races longer or hillier
 than the ones it's trained on. With folds built from rows, every race
@@ -2284,13 +2303,12 @@ so we can drop the missing values, knowing that we might induce some bias.
 
 ```{r drop_na_winner}
 # select useful columns and drop NAs
-trail2 <- trail |>
+trail2 <- trail_winners |>
   select(race_id, distance, elevation_gain, elevation_loss, terrain_type_paths,
          terrain_type_tracks, terrain_type_roads, elevation_max, elevation_min,
          elevation_avg, longest_ascent, longest_descent, date,
          weather_code, temperature_max, temperature_min, temperature_mean,
          rain_sum, wind_speed_max, age, gender, nationality, rank, time) |>
-  filter(rank == 1) |>
   na.omit()
 ```
 

@@ -303,6 +303,12 @@ compute_k_fold_cv_errors <- function(fit_function,
 
     # Store the error metrics
     error_list[[i]] <- error_metrics
+
+    # Free the model and the data of this fold before fitting the next
+    # one, so that with big samples only one fit is in memory at a time
+    rm(model, y_hat, train_data, test_data)
+    if (!is.null(fix_data_fun)) rm(new_data)
+    invisible(gc())
   }
 
   # Compute the mean of each error metric across all folds

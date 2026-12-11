@@ -38,7 +38,7 @@ The figures of the portfolio write-up come from the knitr cache of step 2, so no
 scripts/run.sh runs/full data fig "portfolio-figures.R out/figures"
 ```
 
-Rendered HTML goes to `runs/full/out/`, and logs and memory timelines go to `runs/full/<label>.{log,mem}`. Each run uses a 24 GB memory cap, so running out of memory kills the container instead of freezing the machine.
+Rendered HTML goes to `runs/full/out/`, and logs and memory timelines go to `runs/full/<label>.{log,mem}`. Each run uses a 28 GB memory cap, so running out of memory kills the container instead of freezing the machine.
 
 Always render in a fresh run directory. The notebooks cache chunks with knitr, and a stale cache silently mixes in results from older code or other data.
 
@@ -59,8 +59,8 @@ Full renders, measured on a machine with 6 cores and 31 GB RAM.
 | Notebook | Time | Peak memory |
 |---|---|---|
 | `dataset-analysis.Rmd` | 14.5 min | 11.4 GB |
-| `time.Rmd` | 19.5 min | 13.2 GB |
+| `time.Rmd` | 31.5 min | 13.4 GB |
 | `itra-points.Rmd` | 4 min | 7.5 GB |
 | `dnf.Rmd` | 5.5 min | 9.4 GB |
 
-Peak memory of the full `time.Rmd` render varies by a few GB between runs (13–21 GB seen), so the 24 GB cap leaves little margin.
+Peak memory varies by a few GB between runs of the same notebook. The 28 GB cap leaves room for that, but little memory for other programs while a render runs.
