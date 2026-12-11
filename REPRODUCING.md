@@ -59,7 +59,7 @@ Full renders, measured on a machine with 6 cores and 31 GB RAM.
 | Notebook | Time | Peak memory |
 |---|---|---|
 | `dataset-analysis.Rmd` | 14.5 min | 11.4 GB |
-| `time.Rmd` | 31.5 min | 13.4 GB |
+| `time.Rmd` | 51 min | 21.1 GB |
 | `itra-points.Rmd` | 4 min | 7.5 GB |
 | `dnf.Rmd` | 5.5 min | 9.4 GB |
 

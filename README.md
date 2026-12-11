@@ -9,7 +9,7 @@ It started as the project for the *Statistical Inference and Learning* course at
 ## Main results
 
 - **The distance does most of the work.** `log(distance)` alone explains 86% of the variance of `log(time)`. The other predictors bring the test error (MAPE) from 23.5% down to 17.8%. The lasso, the GAM and a mixed model are the best models, with very similar errors.
-- **The race explains a large part of the error.** 44% of the variance the predictors don't explain is shared by the runners of the same race: conditions, course and data quality that the dataset doesn't describe. A mixed model with a random intercept per race accounts for it. Its standard errors are a median 5.3 times those of ordinary least squares, which overstates the precision of the estimates.
+- **The race explains a large part of the error.** 44% of the variance the predictors don't explain is shared by the runners of the same race: conditions, course and data quality that the dataset doesn't describe. A mixed model with a random intercept per race accounts for it. Its standard errors are a median 7.4 times those of ordinary least squares, which overstates the precision of the estimates.
 - **Runner characteristics.** Within the same race conditions, women's times are about 16% longer than men's at 20 km and 10% longer at 100 km. These are associations: they mostly reflect who enters which races.
 - **Winners are easier to predict.** The test MAPE of the winning time goes from 19.2% (distance only) to 14.1%.
 

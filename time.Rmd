@@ -617,19 +617,6 @@ trail1 <- trail1 |>
 dim(trail1)[1]
 ```
 
-
-For the analysis we can work on a fraction of the data, to speed up the
-computation.
-
-```{r sample}
-# work on a fraction of the data
-trail1 <- trail1 |>
-  sample_frac(0.5)
-
-# new dataset size
-dim(trail1)
-```
-
 ### Predictor engineering
 
 Before starting the actual analysis, we can fix some problems with
@@ -905,7 +892,7 @@ It's an always positive variable, and it's positively skewed.
 This suggests to use a log transformation, that takes care of both
 these issues.
 
-The models only need the training sample, while the full dataset
+The models only need the training data, while the full dataset
 (`trail`, and `trail_clean` it comes from) takes a few GB of memory.
 We keep the two small parts of it used later, the race names and the
 race winners, and drop the rest:
@@ -1071,7 +1058,7 @@ Some considerations:
   the temperature ones.
 * The decrease of the BIC is huge for the first predictors, and then it
   quickly becomes small: the last steps improve the BIC by only a few
-  points, as can be seen in the next code chunk.
+  tens of points, as can be seen in the next code chunk.
 * The model selected is pretty complex, and it's not easy to interpret
   some of the coefficients.
 
@@ -1825,8 +1812,7 @@ is hard.
 
 In fact, the most extreme effects are rarely about the course. The
 slowest races are mostly unusual formats that the cleaning didn't catch:
-backyard ultras, vertical kilometers, a downhill race, and walking
-challenges. Among the fastest there are elite championships, where the
+backyard ultras, vertical kilometers, and a downhill race. Among the fastest there are elite championships, where the
 effect comes from the strong field, and some suspicious entries, such as
 a 160 km "hike". So the race effects are also a useful tool to find races
 that don't belong in the dataset.
@@ -2057,7 +2043,7 @@ At the end the best model from the prediction point of view is the
 lasso regression, with the lowest MSE and MAE on both the cross
 validation and the test data. The GAM and the mixed model with the
 stepwise predictors are almost as good, and on the MAPE the differences
-between these three models are within a tenth of a percentage
+between these three models are within about a tenth of a percentage
 point. The regularization keeps the variance of the lasso low, so it
 generalizes well to unseen data.
 
@@ -2740,8 +2726,6 @@ continent). Then we looked at the time of the winners.
   trail races (backyard ultras, vertical kilometers, walking events), as
   the race effects of the mixed model show. The rows with missing values
   were dropped, assuming they are missing at random.
-* **Samples.** For memory and time reasons, the models are fitted on a
-  fraction of the training data.
 
 ### Next steps
 
