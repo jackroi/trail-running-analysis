@@ -282,9 +282,6 @@ trail3 <- trail3 |>
 dim(trail3)
 ```
 
-*Note: an earlier version of this analysis used the races of all the
-years.*
-
 As always, we split the dataset into train and test set, to have
 some unseen data to test the model on.
 
@@ -359,11 +356,8 @@ We can start by trying a simple model with just the distance as predictor.
 
 The default of 100 iterations of `multinom` is not enough for the larger
 models below, so we raise it to 1000 and check the convergence after the
-fits.
-
-*Note: an earlier version of this analysis used the default, so
-`itra_mod5` and `itra_mod_all` stopped before converging, with a higher
-deviance and slightly different accuracies.*
+fits. With the default, `itra_mod5` and `itra_mod_all` stop before
+converging.
 
 ```{r itra_points_model1}
 itra_mod1 <- multinom(itra_points ~ distance,

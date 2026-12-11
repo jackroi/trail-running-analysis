@@ -375,10 +375,10 @@ dnf_count_formula <- update(dnf_rhs,
 dnf_prop_formula <- update(dnf_rhs, cbind(dnf_count, finishers_count) ~ .)
 ```
 
-*Note: an earlier version of this analysis used `true_participants` as a
-linear predictor of the log count, without an offset, so a race twice as
-large didn't get twice as many expected DNFs, and very large races got
-absurd predictions. It also built the races from the sampled runners.*
+The count models use `log(true_participants)` as an offset: a race
+twice as large gets twice as many expected DNFs, everything else being
+equal. With the participants as an ordinary predictor, very large races
+would get absurd predictions.
 
 #### Poisson
 
@@ -485,10 +485,8 @@ dnf_baseline_errors <- unlist(count_errors(
 dnf_baseline_errors
 ```
 
-*Note: an earlier version of this analysis compared the true counts with
-the predictions on the log scale, and computed the test errors on one row
-per runner instead of one row per race. The predictions are now on the
-count scale, and the test set has one row per race.*
+The errors compare the true counts with the predictions on the count
+scale, with one row per race of the test set.
 
 The last table is a baseline that predicts, for each race, the average
 share of DNFs of the train races times its participants. It tells how

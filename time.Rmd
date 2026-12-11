@@ -923,12 +923,9 @@ The formula doesn't include `log1p(elevation_gain)`, because
 with all three in the model, one of them is redundant, and the
 coefficients can't be identified. We keep the residual, since it's easier
 to interpret: more (or less) climbing than usual for the distance.
-The same holds for the other models in this analysis.
-
-*Note: an earlier version of this analysis included both, so the
-stepwise selection picked one of two exactly tied predictors, ridge and
-lasso split the weight between them arbitrarily, and the DNF models (now in a
-separate notebook) had an `NA` coefficient.*
+The same holds for the other models in this analysis. With both, the
+stepwise selection would pick one of two exactly tied predictors, and
+ridge and lasso would split the weight between them arbitrarily.
 
 ```{r formula}
 time_formula_null <- with(trail1, log(time) ~ 1)
@@ -1867,10 +1864,10 @@ round(t, 4)
 The cross validation errors. As for $\lambda$, each fold contains whole
 races, as the train/test split does.
 
-*Note: an earlier version of this analysis built the folds from rows, so
-runners of the same race were in both the training and the validation
-folds, and the cross validation errors were optimistic. The same holds
-for the choice of $\lambda$ in ridge and lasso.*
+Folds built from rows would put runners of the same race in both the
+training and the validation folds, and the cross validation errors would
+be optimistic. The same holds for the choice of $\lambda$ in ridge and
+lasso.
 
 The cross validation doesn't treat all the models in the same way.
 Ridge and lasso choose $\lambda$ again inside each fold, so the whole
@@ -2064,17 +2061,11 @@ This shows in the cross validation: its MAPE is in line with the other
 models, but its MSE is huge, so a few predictions are extremely wrong.
 The model includes `I(distance^3)` and `I(elevation_gain^2)`, that
 likely extrapolate badly when a fold leaves out races longer or hillier
-than the ones it's trained on. With the folds built from rows, every
-race had some runners in the training folds, so this didn't show.
+than the ones it's trained on. With folds built from rows, every race
+would have some runners in the training folds, and this wouldn't show.
 
 The GAM model with the smoothing splines has similar errors on the
 training, cross validation, and test data, so it doesn't overfit.
-
-*Note: an earlier version of this analysis cross-validated the GAM with
-the formula without smooth terms, and reported a cross validation MSE of
-about 2.7×10⁸. The cross validation now fits the same spline model as
-`gam_mod`. Similarly, the stepwise cross validation now refits
-`elevation_gain_res` in each fold, like the other models.*
 
 Overall, is useful to take a look to the MAPE error, that takes into
 account the relative error, and not only the absolute error.
@@ -2281,10 +2272,6 @@ Now we can use the lasso model to predict the time for the example data.
 exp(predict(cv_lasso, new_data, s = "lambda.1se"))
 ```
 
-*Note: an earlier version of this example misspelled the terrain levels
-(`"tracks"` instead of `"track"`), so the last two rows were predicted
-with the wrong terrain.*
-
 
 ## Winner time analysis
 
@@ -2317,10 +2304,9 @@ We can keep apart a fraction of the data to use as test set. This will be
 useful to evaluate the performance of the models on unseen data.
 We make sure to keep results from same race only on train or only on test.
 
-*Note: this section sets its own random seed (as do the ITRA points and
-DNF notebooks), so that changes in the code above don't change its random
-samples. An earlier version of this analysis used a single seed for the
-whole notebook, so its samples in this section are different.*
+This section sets its own random seed (as do the ITRA points and DNF
+notebooks), so that changes in the code above don't change its random
+samples.
 
 ```{r train_test_split_winner_time}
 # fixed seed per section, so that code changes in the previous sections
