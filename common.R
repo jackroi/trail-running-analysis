@@ -229,10 +229,11 @@ mape <- function(y, y_hat) {
 }
 
 regr_errors <- function(y, y_hat) {
-  list(mse = mse(y, y_hat),
-       rmse = rmse(y, y_hat),
-       mae = mae(y, y_hat),
-       mape = mape(y, y_hat))
+  # relative errors first: the time goes from less than an hour to several
+  # days, so the errors in hours mostly measure the longest races
+  list(mape = mape(y, y_hat),
+       rmse_log = rmse(log(y), log(y_hat)),
+       mae = mae(y, y_hat))
 }
 
 count_errors <- function(y, y_hat) {

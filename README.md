@@ -11,7 +11,7 @@ It started as the project for the *Statistical Inference and Learning* course at
 - **The distance does most of the work.** `log(distance)` alone explains 86% of the variance of `log(time)`. The other predictors bring the test error (MAPE) from 23.5% down to 17.8%. The lasso, the GAM and a mixed model are the best models, with very similar errors.
 - **The race explains a large part of the error.** 44% of the variance the predictors don't explain is shared by the runners of the same race: conditions, course and data quality that the dataset doesn't describe. A mixed model with a random intercept per race accounts for it. Its standard errors are a median 7.4 times those of ordinary least squares, which overstates the precision of the estimates.
 - **Runner characteristics.** Within the same race conditions, women's times are about 16% longer than men's at 20 km and 10% longer at 100 km. These are associations: they mostly reflect who enters which races.
-- **Winners are easier to predict.** The test MAPE of the winning time goes from 19.2% (distance only) to 14.1%.
+- **Winners are easier to predict.** The test MAPE of the winning time goes from 18.0% (distance only) to 13.3%. On the same test races, each counted once, the lasso is off by 13.5% for the winners and 18.4% for the average runner. The RMSE in hours says the opposite, only because long races weigh more when each race counts once: errors in hours mostly measure the longest races, so the models are compared on relative errors.
 
 Two side analyses, done mostly to try other kinds of models:
 
@@ -23,7 +23,7 @@ Two side analyses, done mostly to try other kinds of models:
 - **Cleaning and exploration** of every variable of the raw data: missing values, impossible values (e.g. negative elevation gain) and outliers.
 - **Feature engineering:** log transforms, and an elevation gain variable made uncorrelated with distance (the residual of a regression on distance).
 - **Models of the finishing time:** linear baseline, stepwise selection (BIC), ridge and lasso (`glmnet`), GAM with smoothing splines (`mgcv`), and a linear mixed model with a random race intercept (`lme4`).
-- **Validation:** the train/test split and the cross-validation folds keep whole races together. A split by row would put runners of the same race on both sides and give optimistic errors.
+- **Validation:** the train/test split and the cross-validation folds keep whole races together, and the winner models are tested on the same races as the runner models. A split by row would put runners of the same race on both sides and give optimistic errors. The errors are relative (MAPE, RMSE of the log time), plus the MAE in hours.
 - **Side analyses:** multinomial (`nnet`) and ordinal (`MASS::polr`) models of the ITRA points; logistic regression (ROC, AUC) and Poisson, quasi-Poisson and negative binomial models of the DNFs.
 
 Stack: R 4.3.2, R Markdown, tidyverse, glmnet, mgcv, lme4, car, nnet, pROC; `renv` for package versions and Docker for the environment.

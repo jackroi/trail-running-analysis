@@ -597,6 +597,9 @@ dim(trail1)
 
 We can keep apart a fraction of the data to use as test set. This will be
 useful to evaluate the performance of the models on unseen data.
+The split is by race: a quarter of the races, with all their results, go
+to the test set. The winner analysis at the end uses the same test races,
+so that the two analyses are tested on the same races.
 
 ```{r train_test_split}
 num <- trail1 |>
@@ -604,9 +607,10 @@ num <- trail1 |>
   nrow()
 num <- round(num * 0.25)
 
-# test set
+# test set (the races are kept for the winner analysis)
+test_races <- sample(unique(trail1$race_id), num)
 trail1_test <- trail1 |>
-  filter(race_id %in% sample(unique(race_id), num))
+  filter(race_id %in% test_races)
 
 dim(trail1_test)[1]
 
@@ -1830,11 +1834,24 @@ The mixed models predict with the fixed effects only
 (`re.form = NA`): the effect of a new race is unknown, so its best guess
 is zero, the average race.
 
-All the models predict `exp()` of the predicted log time. This is an
-estimate of the median time, not of the mean, which is larger
-(retransformation bias). The bias penalizes the squared errors (MSE and
-RMSE) more than the relative ones (MAPE), and it affects all the models
-in a similar way, so the comparison is still fair.
+We measure the errors with three metrics:
+
+* `mape`, the mean absolute percentage error: the typical relative error,
+  the easiest to read.
+* `rmse_log`, the root mean squared error of the log of the time: the
+  scale the models are fitted on, where an error is roughly a relative
+  one. Being squared, it weighs the large errors more than the MAPE.
+* `mae`, the mean absolute error, in hours.
+
+The times go from less than an hour to several days, and the errors of
+the models are roughly proportional to the time: a 15% error is 9 minutes
+on a 1 hour race and 4.5 hours on a 30 hour one. So the errors in hours
+mostly measure the longest races, and the squared errors in hours (MSE and
+RMSE) even more so: a few long races, some with wrong data, would
+dominate them. That's why we don't use them. Moreover, all the models
+predict `exp()` of the predicted log time, an estimate of the median time,
+not of the mean (retransformation bias). The median is what minimizes the
+absolute errors, while the squared errors would favour the mean.
 
 The train errors:
 
@@ -2034,46 +2051,73 @@ t <- build_error_table(base = err_base,
 round(t, 4)
 ```
 
+The MAPE and `rmse_log` are relative errors, where the long races count
+like the others. In hours instead, the largest test errors of the models
+are very different:
+
+```{r test_max_errors}
+# largest error in hours on the test set
+test_max_errors <- sapply(list(base = y_hat_base_test,
+                               step = y_hat_step_test,
+                               ridge = y_hat_ridge_test,
+                               lasso = y_hat_lasso_test,
+                               gam = y_hat_gam_test,
+                               mixed_step = y_hat_mixed_step_test,
+                               mixed_short = y_hat_mixed_short_test),
+                          \(y_hat) max(abs(trail1_test$time - y_hat)))
+round(test_max_errors)
+```
+
 ```{r save_time_test_errors, include=FALSE}
 # kept for the conclusion, since t is reused by the next sections
 time_test_errors <- t
+# kept to compare with the winners, since the winner section reuses the
+# y_hat_*_test names
+runner_test_pred <- trail1_test |>
+  select(race_id, distance, time) |>
+  mutate(y_hat = as.vector(y_hat_lasso_test))
 ```
 
-At the end the best model from the prediction point of view is the
-lasso regression, with the lowest MSE and MAE on both the cross
-validation and the test data. The GAM and the mixed model with the
-stepwise predictors are almost as good, and on the MAPE the differences
-between these three models are within about a tenth of a percentage
-point. The regularization keeps the variance of the lasso low, so it
-generalizes well to unseen data.
+At the end, on the relative errors the best models are very close: the
+stepwise model, the lasso, the GAM, and the mixed model with the
+stepwise predictors are within about a quarter of a percentage point of
+MAPE, on both the cross validation and the test data. The stepwise model
+has the lowest MAPE and `rmse_log`, but its cross validation errors are
+slightly optimistic, as explained above, and in hours it makes a few
+absurd predictions. The lasso has the lowest MAE on both the cross
+validation and the test data, and its largest test error is
+`r round(test_max_errors["lasso"])` hours, against
+`r round(test_max_errors["step"])` for the stepwise model. The
+regularization keeps the variance of the lasso low, so it generalizes
+well to unseen data, and we take it as the best model.
 
 The ridge has slightly higher errors, and it keeps all the predictors,
 so it's also less interpretable.
 
 The mixed model with the stepwise predictors (`mixed_step`) is close to
 the lasso, and it's much more robust than the same predictors fitted with
-`lm`: its cross validation errors don't have the huge errors of the
-stepwise model. The likely reason is that it doesn't weight each race by
-its number of runners as much as `lm` does, so a few large races weigh
+`lm`: its largest test error is
+`r round(test_max_errors["mixed_step"])` hours, against
+`r round(test_max_errors["step"])` for the stepwise model. The likely
+reason is that it doesn't weight each race by its number of runners as
+much as `lm` does, so a few large races weigh
 less on the polynomial terms. The short mixed model is less accurate,
 but it's the easiest to interpret.
 
 The stepwise model has fewer predictors, and it's more interpretable.
 The errors are often quite good, but it has some really bad errors,
 sometimes, which suggests that it suffers a bit from overfitting.
-This shows in the cross validation and on the test data: its MAPE is in
-line with the other models (even slightly lower), but its MSE is huge,
-so a few predictions are extremely wrong.
+This shows on the test data: its relative errors are in line with the
+other models (even slightly lower), but a few predictions are extremely
+wrong, by up to `r round(test_max_errors["step"])` hours.
 The model includes `I(distance^3)` and `I(elevation_gain^2)`, that
-likely extrapolate badly when a fold leaves out races longer or hillier
-than the ones it's trained on. With folds built from rows, every race
-would have some runners in the training folds, and this wouldn't show.
+likely extrapolate badly on races longer or hillier than almost all the
+training ones.
 
 The GAM model with the smoothing splines has similar errors on the
 training, cross validation, and test data, so it doesn't overfit.
 
-Overall, is useful to take a look to the MAPE error, that takes into
-account the relative error, and not only the absolute error.
+Overall, the MAPE is the easiest error to read.
 The best model obtains a test MAPE of
 `r round(100 * min(t["mape", ]), 1)`%, meaning for example an error of
 about `r round(60 * min(t["mape", ]))` minutes on a 1 hour run,
@@ -2287,6 +2331,12 @@ In this section we will focus our attention to the winner time.
 The missing at random hypothesis was already tested in the previous section,
 so we can drop the missing values, knowing that we might induce some bias.
 
+Some races have more than one result with rank 1. Most are ties, with the
+same time, but in a few events hundreds of runners have rank 1 and the
+same round time (e.g. exactly 12 or 13 hours), likely group events
+without a real ranking. We keep one winner per race, the fastest, so that
+each race counts once.
+
 ```{r drop_na_winner}
 # select useful columns and drop NAs
 trail2 <- trail_winners |>
@@ -2295,7 +2345,11 @@ trail2 <- trail_winners |>
          elevation_avg, longest_ascent, longest_descent, date,
          weather_code, temperature_max, temperature_min, temperature_mean,
          rain_sum, wind_speed_max, age, gender, nationality, rank, time) |>
-  na.omit()
+  na.omit() |>
+  # one winner per race
+  group_by(race_id) |>
+  slice_min(time, n = 1, with_ties = FALSE) |>
+  ungroup()
 ```
 
 The final size of the whole dataset is:
@@ -2304,46 +2358,31 @@ The final size of the whole dataset is:
 dim(trail2)
 ```
 
-We can keep apart a fraction of the data to use as test set. This will be
-useful to evaluate the performance of the models on unseen data.
-We make sure to keep results from same race only on train or only on test.
+The test set contains the winners of the same test races as the average
+runner, so that the errors of the two analyses come from the same races.
+The training set contains the winners of all the other races. A few test
+races have no winner here, when the winner's row has missing values.
 
 This section sets its own random seed (as do the ITRA points and DNF
 notebooks), so that changes in the code above don't change its random
-samples.
+samples (the cross validation folds).
 
 ```{r train_test_split_winner_time}
 # fixed seed per section, so that code changes in the previous sections
 # don't change the random samples of this one
 set.seed(123)
 
-num <- trail2 |>
-  distinct(race_id) |>
-  nrow()
-num <- round(num * 0.25)
-
-# test set
+# test set: the winners of the test races of the average runner
 trail2_test <- trail2 |>
-  filter(race_id %in% sample(unique(race_id), num))
+  filter(race_id %in% test_races)
 
 dim(trail2_test)[1]
 
 # train set
 trail2 <- trail2 |>
-  anti_join(trail2_test)
+  filter(!(race_id %in% test_races))
 
 dim(trail2)[1]
-```
-
-To speed up the analysis, we can work on a fraction of the data.
-
-```{r sample_winner}
-# work on a fraction of the data
-trail2 <- trail2 |>
-  sample_frac(0.8) # 0.03
-
-# new dataset size
-dim(trail2)
 ```
 
 Use the previously defined function to transform the dataset, by adding
@@ -2443,7 +2482,8 @@ step_mod_w <- step(lm(time_formula_null),
 
 The winner model is simpler than the one of the average runner: it has
 `r length(coef(step_mod_w))` coefficients instead of
-`r length(coef(step_mod))`, and no interactions with `log(distance)`.
+`r length(coef(step_mod))`, and of the interactions with `log(distance)`
+it keeps only the one with the continent.
 But its main coefficients are close to the ones of the average runner:
 for example, the coefficient of `log(distance)` is
 `r round(coef(step_mod_w)["log(distance)"], 2)` for the winners and
@@ -2665,9 +2705,113 @@ The stepwise and lasso models are clearly better than the baseline
 (test MAPE of `r round(100 * t["mape", "step"], 1)`% and
 `r round(100 * t["mape", "lasso"], 1)`%, against
 `r round(100 * t["mape", "base"], 1)`%), and similar to each other.
-The winner times are also easier to predict than the times of the
-average runner, likely because the winners are a more homogeneous group:
-the strongest runner of each race, rather than a mix of all levels.
+
+#### Winners and average runner
+
+The two test sets have the same races, but they don't weigh them in the
+same way. The winner test set has one row per race, while the test set
+of the average runner has one row per finisher, and the short races have
+many more finishers. So the long races weigh more for the winners.
+
+To compare like with like, the table below shows the test errors of the
+lasso of both analyses: for the average runner on all the test rows, and
+on the races of the winner test set with each race weighted once (the
+mean of the errors of each race), as for the winners. It also shows the
+RMSE in hours and the share of the weight that goes to races longer than
+100 km.
+
+```{r compare_runner_winner}
+# errors with a weight per row (the weights sum to 1)
+weighted_errors <- function(d) {
+  d |>
+    mutate(w = w / sum(w)) |>
+    summarise(mape = sum(w * abs(time - y_hat) / time),
+              rmse_log = sqrt(sum(w * (log(time) - log(y_hat))^2)),
+              mae = sum(w * abs(time - y_hat)),
+              rmse_hours = sqrt(sum(w * (time - y_hat)^2)),
+              over_100km = sum(w * (distance > 100)))
+}
+
+winner_test_pred <- trail2_test |>
+  select(race_id, distance, time) |>
+  mutate(y_hat = as.vector(y_hat_lasso_test))
+
+compare_errors <- bind_rows(
+  runner = runner_test_pred |>
+    mutate(w = 1) |>
+    weighted_errors(),
+  runner_per_race = runner_test_pred |>
+    filter(race_id %in% winner_test_pred$race_id) |>
+    group_by(race_id) |>
+    mutate(w = 1 / n()) |>
+    ungroup() |>
+    weighted_errors(),
+  winner = winner_test_pred |>
+    mutate(w = 1) |>
+    weighted_errors(),
+  .id = "test_set"
+)
+compare_errors |>
+  mutate(across(where(is.numeric), \(x) round(x, 3)))
+```
+
+```{r compare_runner_winner_errors, include=FALSE}
+# share of the squared error in hours due to races over 100 km, and to the
+# worst 1% of the predictions, on the winner test set
+se <- with(winner_test_pred, (time - y_hat)^2)
+winner_se_long <- sum(se[winner_test_pred$distance > 100]) / sum(se)
+winner_se_top <- sum(sort(se, decreasing = TRUE)[1:ceiling(0.01 * length(se))]) /
+  sum(se)
+# training races longer than 300 km
+n_long_train <- sum(trail2$distance > 300)
+```
+
+The relative errors confirm that the winners are easier to predict: on
+the same races, each weighted once, the MAPE is
+`r round(100 * compare_errors$mape[3], 1)`% for the winners against
+`r round(100 * compare_errors$mape[2], 1)`% for the average runner
+(`r round(100 * compare_errors$mape[1], 1)`% on all the test rows), and
+the same holds for `rmse_log` and the MAE. Weighting each race once
+changes the relative errors of the average runner only a little, but it
+changes the errors in hours a lot: the races longer than 100 km go from
+`r round(100 * compare_errors$over_100km[1])`% to
+`r round(100 * compare_errors$over_100km[2])`% of the weight, and the
+MAE from `r round(compare_errors$mae[1], 2)` to
+`r round(compare_errors$mae[2], 2)` hours.
+
+That's why the RMSE in hours would give the opposite answer. The RMSE of
+the winners (`r round(compare_errors$rmse_hours[3], 2)` hours) is larger
+than that of the average runner on all the test rows
+(`r round(compare_errors$rmse_hours[1], 2)`), only because the long
+races weigh more for the winners: on the same races, weighted in the
+same way, the average runner has a larger RMSE
+(`r round(compare_errors$rmse_hours[2], 2)`). The errors in hours grow
+with the time, and squaring them lets a few long races dominate: on the
+winner test set, the races longer than 100 km make
+`r round(100 * winner_se_long)`% of the squared error, and the worst 1%
+of the predictions alone `r round(100 * winner_se_top)`%.
+
+The largest errors in hours on the winner test set are all on races of
+about 300 km or more:
+
+```{r worst_winner_errors}
+winner_test_pred |>
+  mutate(error = time - y_hat) |>
+  arrange(desc(abs(error))) |>
+  distinct(race_id, .keep_all = TRUE) |>
+  head(8) |>
+  left_join(race_names, by = "race_id") |>
+  left_join(trail2_test |> distinct(race_id, elevation_gain), by = "race_id") |>
+  select(race_id, name, distance, elevation_gain, time, y_hat) |>
+  mutate(across(c(time, y_hat), \(x) round(x, 1)))
+```
+
+Only `r n_long_train` of the `r nrow(trail2)` training races are longer
+than 300 km, so on these races the model extrapolates, and it often
+overestimates the time. Some races are instead much slower than the model
+predicts, such as the Spine race and the Ultra Trail Qingdao. And at
+least one is wrong data: the Annapurna Mandala Trail 2015, 293 km with
+more than 14,000 m of climbing, won in 27 hours.
 
 ## Conclusion
 
@@ -2705,9 +2849,14 @@ continent). Then we looked at the time of the winners.
   which races, not the ability of the groups.
 * **Winners are easier to predict.** The test MAPE of the winner time
   goes from `r round(100 * winner_test_errors["mape", "base"], 1)`% for
-  the baseline to `r round(100 * min(winner_test_errors["mape", ]), 1)`%,
-  lower than for the average runner, since the winners are a more
-  homogeneous group.
+  the baseline to `r round(100 * min(winner_test_errors["mape", ]), 1)`%.
+  On the same test races, each weighted once, the lasso has a MAPE of
+  `r round(100 * compare_errors$mape[3], 1)`% for the winners and
+  `r round(100 * compare_errors$mape[2], 1)`% for the average runner,
+  likely because the winners are a more homogeneous group. The RMSE in
+  hours would say the opposite, only because the long races weigh more
+  when each race counts once: the errors in hours mostly measure the
+  longest races, so the relative errors are the fair comparison.
 
 ### Limitations
 
@@ -2724,7 +2873,8 @@ continent). Then we looked at the time of the winners.
 * **Data quality.** The weather was looked up by city name, and some
   cities were geocoded to the wrong place. Some races are not classic
   trail races (backyard ultras, vertical kilometers, walking events), as
-  the race effects of the mixed model show. The rows with missing values
+  the race effects of the mixed model show, and some results are wrong,
+  such as a 293 km race won in 27 hours. The rows with missing values
   were dropped, assuming they are missing at random.
 
 ### Next steps
