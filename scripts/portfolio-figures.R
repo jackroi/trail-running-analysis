@@ -1,7 +1,7 @@
 # Figures of the portfolio write-up, drawn from the knitr caches of a
-# finished render (time.Rmd and itra-points.Rmd), so nothing is refitted.
+# finished render of time.Rmd, so nothing is refitted.
 #
-# Usage, from a run directory where both notebooks were rendered:
+# Usage, from a run directory where time.Rmd was rendered:
 #   Rscript portfolio-figures.R [output_dir]
 args <- commandArgs(trailingOnly = TRUE)
 out <- if (length(args) > 0) args[1] else "figures"
@@ -22,7 +22,8 @@ load_chunk("time_cache/html", "transform_dataset")       # trail1
 load_chunk("time_cache/html", "baseline_model")          # base_mod
 load_chunk("time_cache/html", "mixed_race_effects")      # race_effects
 load_chunk("time_cache/html", "stepwise_step_effects")   # step_effects
-load_chunk("itra-points_cache/html", "itra_points_public_formula")  # itra_match
+load_chunk("time_cache/html", "transform_dataset_winner")  # trail2
+load_chunk("time_cache/html", "baseline_model_winner")     # base_mod_w
 
 font <- "TeX Gyre Heros"
 ink <- "#191919"; ink2 <- "#666666"; grid <- "#e6e6e6"
@@ -142,18 +143,34 @@ p3 <- ggplot(re, aes(ratio)) +
   theme(panel.grid.major.x = element_blank())
 save_png(p3, "race-effects.png", 7, 4.4)
 
-# 4. Share of races whose ITRA points follow the published km-effort rule
-im <- itra_match |>
-  filter(races >= 100) |>
-  mutate(after = year >= 2019)
-p4 <- ggplot(im, aes(factor(year), match, fill = after)) +
-  geom_col(width = 0.62) +
-  geom_text(aes(label = paste0(round(100 * match), "%")), vjust = -0.5,
-            family = font, size = 4.6, colour = ink) +
-  scale_fill_manual(values = c(`FALSE` = gray, `TRUE` = blue), guide = "none") +
-  scale_y_continuous(labels = scales::percent, limits = c(0, 1),
-                     expand = expansion(mult = c(0, 0.05))) +
-  labs(x = NULL, y = "Races matching the rule") +
-  theme_site() +
-  theme(panel.grid.major.x = element_blank())
-save_png(p4, "itra-rule.png", 7, 3.8)
+# 4. Winning time against distance, with the distance-only fits of the
+# winners and of all the runners
+bw <- coef(base_mod_w)
+fits <- bind_rows(
+  tibble(who = "Winners", distance = exp(seq(log(3), log(250), length.out = 100)),
+         time = exp(bw[1] + bw[2] * log(distance))),
+  tibble(who = "All runners", distance = exp(seq(log(3), log(250), length.out = 100)),
+         time = exp(b[1] + b[2] * log(distance)))
+)
+# direct labels near the short-distance end, where there are few points:
+# all runners above their line, winners below theirs
+ends <- fits |> group_by(who) |> slice_min(abs(distance - 5), n = 1) |>
+  mutate(vjust = if_else(who == "Winners", 1.9, -0.9),
+         hjust = if_else(who == "Winners", 0, 1))
+p4 <- ggplot(trail2, aes(distance, time)) +
+  geom_point(colour = blue, alpha = 0.15, size = 0.9, stroke = 0) +
+  geom_line(data = fits, aes(colour = who), linewidth = 0.9) +
+  geom_text(data = ends, aes(label = who, colour = who, vjust = vjust,
+                             hjust = hjust),
+            family = font, size = 5, fontface = "bold") +
+  scale_colour_manual(values = c("Winners" = "#0f4a96", "All runners" = ink2),
+                      guide = "none") +
+  scale_x_log10(breaks = c(2, 5, 10, 20, 50, 100, 200),
+                labels = function(x) paste(x, "km")) +
+  scale_y_log10(breaks = c(0.25, 0.5, 1, 2, 5, 10, 24, 48, 100),
+                labels = c("15 min", "30 min", "1 h", "2 h", "5 h", "10 h",
+                           "24 h", "48 h", "100 h")) +
+  coord_cartesian(xlim = c(2, 330), ylim = c(0.2, 120)) +
+  labs(x = "Distance (log scale)", y = "Winning time (log scale)") +
+  theme_site()
+save_png(p4, "winners.png", 7, 5)

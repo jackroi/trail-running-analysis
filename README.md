@@ -30,7 +30,7 @@ Stack: R 4.3.2, R Markdown, tidyverse, glmnet, mgcv, lme4, car, nnet, pROC; `ren
 
 ## Data
 
-I scraped race results and race characteristics from itra.run and added the weather of each race day from a historical weather API. The dataset isn't distributed with this repository: it contains personal data of the runners.
+I scraped race results and race characteristics from itra.run and added the weather of each race day from a historical weather API. The dataset isn't distributed with this repository.
 
 Known limitations of the data:
 

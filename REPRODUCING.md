@@ -32,7 +32,7 @@ scripts/run.sh runs/full data dnf "dnf.R out"
 
 Don't run the renders of steps 2 and 3 at the same time: together they can exceed the memory of the machine.
 
-The figures of the portfolio write-up come from the knitr caches of steps 2 and 3, so nothing is refitted (about 10 seconds):
+The figures of the portfolio write-up come from the knitr cache of step 2, so nothing is refitted (about 10 seconds):
 
 ```sh
 scripts/run.sh runs/full data fig "portfolio-figures.R out/figures"
