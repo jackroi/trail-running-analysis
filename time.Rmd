@@ -1848,10 +1848,13 @@ the models are roughly proportional to the time: a 15% error is 9 minutes
 on a 1 hour race and 4.5 hours on a 30 hour one. So the errors in hours
 mostly measure the longest races, and the squared errors in hours (MSE and
 RMSE) even more so: a few long races, some with wrong data or unusual
-formats (such as stage races), would dominate them. That's why we don't use them. Moreover, all the models
-predict `exp()` of the predicted log time, an estimate of the median time,
-not of the mean (retransformation bias). The median is what minimizes the
-absolute errors, while the squared errors would favour the mean.
+formats (such as stage races), would dominate them. Squaring the errors
+also assumes that a large error costs much more than several small ones,
+and nothing in predicting a finishing time suggests it. That's why we
+don't use them. Moreover, all the models predict `exp()` of the predicted
+log time, an estimate of the median time, not of the mean
+(retransformation bias). The median is what minimizes the absolute
+errors, while the squared errors would favour the mean.
 
 The train errors:
 
