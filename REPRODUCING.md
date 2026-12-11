@@ -32,6 +32,12 @@ scripts/run.sh runs/full data dnf "dnf.R out"
 
 Don't run the renders of steps 2 and 3 at the same time: together they can exceed the memory of the machine.
 
+The figures of the portfolio write-up come from the knitr caches of steps 2 and 3, so nothing is refitted (about 10 seconds):
+
+```sh
+scripts/run.sh runs/full data fig "portfolio-figures.R out/figures"
+```
+
 Rendered HTML goes to `runs/full/out/`, and logs and memory timelines go to `runs/full/<label>.{log,mem}`. Each run uses a 24 GB memory cap, so running out of memory kills the container instead of freezing the machine.
 
 Always render in a fresh run directory. The notebooks cache chunks with knitr, and a stale cache silently mixes in results from older code or other data.
