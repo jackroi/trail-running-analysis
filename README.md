@@ -22,7 +22,7 @@ Two side analyses, done mostly to try other kinds of models:
 
 - **Cleaning and exploration** of every variable of the raw data: missing values, impossible values (e.g. negative elevation gain) and outliers.
 - **Feature engineering:** log transforms, and an elevation gain variable made uncorrelated with distance (the residual of a regression on distance).
-- **Models of the finishing time:** linear baseline, stepwise selection (AIC), ridge and lasso (`glmnet`), GAM with smoothing splines (`mgcv`), and a linear mixed model with a random race intercept (`lme4`).
+- **Models of the finishing time:** linear baseline, stepwise selection (BIC), ridge and lasso (`glmnet`), GAM with smoothing splines (`mgcv`), and a linear mixed model with a random race intercept (`lme4`).
 - **Validation:** the train/test split and the cross-validation folds keep whole races together. A split by row would put runners of the same race on both sides and give optimistic errors.
 - **Side analyses:** multinomial (`nnet`) and ordinal (`MASS::polr`) models of the ITRA points; logistic regression (ROC, AUC) and Poisson, quasi-Poisson and negative binomial models of the DNFs.
 
